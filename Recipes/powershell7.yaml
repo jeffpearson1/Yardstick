@@ -15,6 +15,8 @@
 # provisioned is removed during install, but only when no pwsh.exe is running from it. A running copy is left
 # alone with a warning (the new copy still installs and wins on PATH) rather than being killed.
 #
+# An all-users Start Menu shortcut, "PowerShell 7 (x64 ZIP)", is created at install and removed at uninstall.
+#
 # Not replicated from the MSI: the ETW manifest registration, PowerShell remoting and Microsoft Update opt-ins
 # (all off by default in the MSI).
 url: https://github.com/powershell/powershell
@@ -170,6 +172,18 @@ powerShellInstallScript: |
   New-ItemProperty -Path $arpKey -Name 'NoModify' -Value 1 -PropertyType DWord -Force | Out-Null
   New-ItemProperty -Path $arpKey -Name 'NoRepair' -Value 1 -PropertyType DWord -Force | Out-Null
 
+  # All-users Start Menu shortcut (the MSI created one too). Its own name, so an MSI's shortcut is untouched.
+  $lnkPath = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\PowerShell 7 (x64 ZIP).lnk'
+  $shell = New-Object -ComObject WScript.Shell
+  $lnk = $shell.CreateShortcut($lnkPath)
+  $lnk.TargetPath = Join-Path $installDir 'pwsh.exe'
+  $lnk.WorkingDirectory = $env:USERPROFILE
+  $lnk.IconLocation = "$($lnk.TargetPath),0"
+  $lnk.Description = 'PowerShell 7'
+  $lnk.Save()
+  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($lnk) | Out-Null
+  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) | Out-Null
+
   # 3010 when a legacy MSI removal left files pending a reboot.
   exit $exitCode
 powerShellUninstallScript: |
@@ -193,6 +207,7 @@ powerShellUninstallScript: |
   try { [Environment]::SetEnvironmentVariable('YARDSTICK_PWSH_ENV_REFRESH', '1', 'Machine'); [Environment]::SetEnvironmentVariable('YARDSTICK_PWSH_ENV_REFRESH', $null, 'Machine') } catch { }
 
   Remove-Item -LiteralPath $arpKey -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\PowerShell 7 (x64 ZIP).lnk') -Force -ErrorAction SilentlyContinue
 
   # Remove the (now empty) parent only when nothing else - an MSI's 7 folder, Preview - lives in it.
   $parentDir = Split-Path -Parent $installDir
