@@ -1,113 +1,116 @@
-# PowerShell 7.7.0 and later ship for Windows only as an MSIX bundle - Microsoft dropped the MSI
-# (https://devblogs.microsoft.com/powershell/powershell-msi-deprecation/). This recipe therefore
-# deploys the MSIX, provisioned machine-wide, from the official PowerShell/PowerShell GitHub release.
+# PowerShell 7.7.0 and later ship for Windows only as an MSIX bundle plus ZIP archives - Microsoft dropped
+# the MSI (https://devblogs.microsoft.com/powershell/powershell-msi-deprecation/). The MSIX registers pwsh.exe
+# only through a per-user app execution alias, so it is not on the machine PATH and SYSTEM services, scheduled
+# tasks and PowerShell remoting cannot use it (PowerShell/PowerShell#27562, #27563). This recipe therefore
+# deploys the official x64 ZIP from the PowerShell/PowerShell GitHub release and reproduces what the MSI did:
+# files under Program Files, pwsh.exe on the machine PATH, and an Add/Remove Programs entry.
 #
-# Why the x64 .msix is extracted from the bundle instead of provisioning the .msixbundle itself:
-# DISM records a provisioned bundle under the *bundle* identity, whose version is a build timestamp
-# (2026.1110.418.0 for 7.7.0), not the product version (7.7.0.0). A version-gated detection rule would
-# then match every PowerShell release ever built and Intune would never roll out an update. The
-# bundle's inner x64 package is a standalone, Microsoft-signed MSIX that is recorded as 7.7.0.0.
-# (This also shrinks the package from ~369 MB to ~128 MB.)
+# Install location: Program Files\PowerShell\7-zip, deliberately NOT the MSI's Program Files\PowerShell\7.
+# A device (or the recipe test harness) can be running pwsh.exe from a standard MSI install; overwriting or
+# deleting that folder would fail on locked files or kill the running host. The ZIP install owns its own
+# folder, ARP key and PATH entry, so install, detection and uninstall never touch software this recipe did not
+# install. The folder is placed first on the machine PATH so new sessions resolve the newest pwsh.
 #
-# Behaviour change from the old MSI that device owners should know about: the MSIX registers pwsh.exe
-# through a per-user app execution alias, so it is not on the machine PATH and SYSTEM services,
-# scheduled tasks and PowerShell remoting cannot use it (PowerShell/PowerShell#27562, #27563).
+# Migration: a legacy PowerShell 7 MSI (7.0-7.6) or the MSIX that an earlier version of this recipe
+# provisioned is removed during install, but only when no pwsh.exe is running from it. A running copy is left
+# alone with a warning (the new copy still installs and wins on PATH) rather than being killed.
+#
+# Not replicated from the MSI: the ETW manifest registration, PowerShell remoting and Microsoft Update opt-ins
+# (all off by default in the MSI).
 url: https://github.com/powershell/powershell
 urlRedirects: false
 preDownloadScript: |
-  # Stable releases only: the pattern excludes PowerShell-LTS-* (package Microsoft.PowerShell-LTS) and
-  # PowerShellPreview-*. Older servicing lines (7.4, 7.5, 7.6) also publish bundles, so sort by version
-  # rather than publish date.
+  # Stable releases only: the pattern excludes preview ZIPs (PowerShell-7.x.y-preview.N-...). Older servicing
+  # lines (7.4, 7.5, 7.6) also publish ZIPs, so sort by version rather than publish date.
   $releases = Invoke-YardstickGitHubApi 'https://api.github.com/repos/PowerShell/PowerShell/releases?per_page=30'
-  $pwshBundlePattern = '^PowerShell-[0-9.]+\.msixbundle$'
+  $pwshZipPattern = '^PowerShell-[0-9]+\.[0-9]+\.[0-9]+-win-x64\.zip$'
   $release = $releases | Where-Object { -not $_.draft -and -not $_.prerelease -and $_.tag_name -match '^v[0-9]+\.[0-9]+\.[0-9]+$' } |
-    Where-Object { @($_.assets | Where-Object name -match $pwshBundlePattern).Count -eq 1 } |
+    Where-Object { @($_.assets | Where-Object name -match $pwshZipPattern).Count -eq 1 } |
     Sort-Object { [version]$_.tag_name.TrimStart('v') } -Descending | Select-Object -First 1
-  if (-not $release) { throw 'No stable PowerShell release with a single MSIX bundle was found.' }
-  $asset = $release.assets | Where-Object name -match $pwshBundlePattern
+  if (-not $release) { throw 'No stable PowerShell release with a single win-x64 ZIP was found.' }
+  $asset = $release.assets | Where-Object name -match $pwshZipPattern
   $version = ([string]$release.tag_name).TrimStart('v')
   if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "Unexpected PowerShell version '$version'." }
+  if ($asset.name -ne "PowerShell-$version-win-x64.zip") { throw "The ZIP '$($asset.name)' does not match release $version." }
   $url = [string]$asset.browser_download_url
   $fileName = [string]$asset.name
-  $pwshBundleDigest = [string]$asset.digest
+  $pwshZipDigest = [string]$asset.digest
 postDownloadScript: |
   Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $pwshBundlePath = Join-Path $PWD $fileName
-  if (-not (Test-Path -LiteralPath $pwshBundlePath)) { throw "The PowerShell bundle was not found at '$pwshBundlePath'." }
+  $pwshZipPath = Join-Path $PWD $fileName
+  if (-not (Test-Path -LiteralPath $pwshZipPath)) { throw "The PowerShell ZIP was not found at '$pwshZipPath'." }
 
   # GitHub publishes a SHA-256 digest for each release asset.
-  if ($pwshBundleDigest -match '^sha256:(?<hash>[0-9a-fA-F]{64})$') {
-    $pwshBundleHash = (Get-FileHash -LiteralPath $pwshBundlePath -Algorithm SHA256).Hash
-    if ($pwshBundleHash -ne $Matches['hash']) { throw "The PowerShell bundle SHA-256 $pwshBundleHash does not match GitHub's digest." }
+  if ($pwshZipDigest -match '^sha256:(?<hash>[0-9a-fA-F]{64})$') {
+    $pwshZipHash = (Get-FileHash -LiteralPath $pwshZipPath -Algorithm SHA256).Hash
+    if ($pwshZipHash -ne $Matches['hash']) { throw "The PowerShell ZIP SHA-256 $pwshZipHash does not match GitHub's digest." }
   } else {
-    Write-Warning 'GitHub published no SHA-256 digest for the PowerShell bundle; relying on the Authenticode check of the extracted package.'
+    Write-Warning 'GitHub published no SHA-256 digest for the PowerShell ZIP; relying on the Authenticode check of pwsh.exe inside it.'
   }
 
-  $pwshBundleZip = [System.IO.Compression.ZipFile]::OpenRead($pwshBundlePath)
+  # The ZIP itself is unsigned, so prove the payload: pwsh.exe must be Microsoft-signed and carry the
+  # version we expect. Only pwsh.exe is extracted; nothing is executed.
+  $pwshVerifyPath = Join-Path $PWD 'pwsh-verify.exe'
+  $pwshArchive = [System.IO.Compression.ZipFile]::OpenRead($pwshZipPath)
   try {
-    # Find the x64 application package through the bundle manifest rather than guessing its name.
-    $pwshBundleManifestEntry = $pwshBundleZip.GetEntry('AppxMetadata/AppxBundleManifest.xml')
-    if (-not $pwshBundleManifestEntry) { throw 'The PowerShell bundle has no AppxMetadata/AppxBundleManifest.xml.' }
-    $pwshBundleReader = [System.IO.StreamReader]::new($pwshBundleManifestEntry.Open())
-    try { [xml]$pwshBundleManifest = $pwshBundleReader.ReadToEnd() } finally { $pwshBundleReader.Dispose() }
-    if ($pwshBundleManifest.Bundle.Identity.GetAttribute('Name') -ne 'Microsoft.PowerShell') {
-      throw "Unexpected PowerShell bundle identity '$($pwshBundleManifest.Bundle.Identity.GetAttribute('Name'))'."
+    foreach ($pwshRequired in 'pwsh.exe', 'pwsh.dll', 'pwsh.runtimeconfig.json') {
+      if (-not $pwshArchive.GetEntry($pwshRequired)) { throw "The PowerShell ZIP does not contain '$pwshRequired'." }
     }
-    $pwshX64Packages = @($pwshBundleManifest.Bundle.Packages.Package |
-      Where-Object { $_.GetAttribute('Type') -eq 'application' -and $_.GetAttribute('Architecture') -eq 'x64' })
-    if ($pwshX64Packages.Count -ne 1) { throw "Expected exactly one x64 application package in the bundle, found $($pwshX64Packages.Count)." }
-    $pwshMsixName = [string]$pwshX64Packages[0].GetAttribute('FileName')
-    if ($pwshMsixName -notmatch '^PowerShell-[0-9.]+-win-x64\.msix$') { throw "Unexpected x64 package name '$pwshMsixName'." }
-    $pwshMsixEntry = $pwshBundleZip.GetEntry($pwshMsixName)
-    if (-not $pwshMsixEntry) { throw "The bundle manifest lists '$pwshMsixName' but the bundle does not contain it." }
-    $pwshMsixPath = Join-Path $PWD $pwshMsixName
-    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($pwshMsixEntry, $pwshMsixPath, $true)
-  } finally { $pwshBundleZip.Dispose() }
-
-  # The extracted package must be Microsoft-signed and carry the identity and version we expect.
-  $pwshSignature = Get-AuthenticodeSignature -LiteralPath $pwshMsixPath
-  if ($pwshSignature.Status -ne 'Valid' -or $pwshSignature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
-    throw "The extracted PowerShell MSIX is not validly signed by Microsoft (status $($pwshSignature.Status))."
-  }
-  $pwshMsixZip = [System.IO.Compression.ZipFile]::OpenRead($pwshMsixPath)
+    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($pwshArchive.GetEntry('pwsh.exe'), $pwshVerifyPath, $true)
+  } finally { $pwshArchive.Dispose() }
   try {
-    $pwshAppxEntry = $pwshMsixZip.GetEntry('AppxManifest.xml')
-    if (-not $pwshAppxEntry) { throw 'The extracted PowerShell MSIX has no AppxManifest.xml.' }
-    $pwshAppxReader = [System.IO.StreamReader]::new($pwshAppxEntry.Open())
-    try { [xml]$pwshAppxManifest = $pwshAppxReader.ReadToEnd() } finally { $pwshAppxReader.Dispose() }
-    $pwshIdentity = $pwshAppxManifest.Package.Identity
-    if ($pwshIdentity.GetAttribute('Name') -ne 'Microsoft.PowerShell' -or
-        $pwshIdentity.GetAttribute('ProcessorArchitecture') -ne 'x64' -or
-        $pwshIdentity.GetAttribute('Version') -ne "$version.0") {
-      throw "Unexpected PowerShell MSIX identity: $($pwshIdentity.GetAttribute('Name')) $($pwshIdentity.GetAttribute('Version')) $($pwshIdentity.GetAttribute('ProcessorArchitecture')); expected Microsoft.PowerShell $version.0 x64."
+    $pwshSignature = Get-AuthenticodeSignature -LiteralPath $pwshVerifyPath
+    if ($pwshSignature.Status -ne 'Valid' -or $pwshSignature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+      throw "pwsh.exe inside the PowerShell ZIP is not validly signed by Microsoft (status $($pwshSignature.Status))."
     }
-  } finally { $pwshMsixZip.Dispose() }
-
-  # Ship only the standalone x64 package.
-  $fileName = $pwshMsixName
-  Remove-Item -LiteralPath $pwshBundlePath -Force
+    $pwshInfo = (Get-Item -LiteralPath $pwshVerifyPath).VersionInfo
+    $pwshFileVersion = '{0}.{1}.{2}' -f $pwshInfo.FileMajorPart, $pwshInfo.FileMinorPart, $pwshInfo.FileBuildPart
+    if ($pwshFileVersion -ne $version) { throw "pwsh.exe reports version $pwshFileVersion but the release is $version." }
+  } finally { Remove-Item -LiteralPath $pwshVerifyPath -Force -ErrorAction SilentlyContinue }
+fileType: zip
 powerShellInstallScript: |
   $ErrorActionPreference = 'Stop'
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+
   $package = Join-Path $PSScriptRoot '<filename>'
-  if (-not (Test-Path -LiteralPath $package)) {
-    throw "The PowerShell MSIX was not found at '$package'."
+  if (-not (Test-Path -LiteralPath $package)) { throw "The PowerShell ZIP was not found at '$package'." }
+  $installDir = Join-Path $env:ProgramFiles 'PowerShell\7-zip'
+  $arpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PowerShell7-ZIP'
+  $exitCode = 0
+
+  # Stage and verify the new files before touching anything that is installed.
+  $stageDir = Join-Path $PSScriptRoot 'pwsh-stage'
+  Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+  [System.IO.Compression.ZipFile]::ExtractToDirectory($package, $stageDir)
+  foreach ($required in 'pwsh.exe', 'pwsh.dll') {
+    if (-not (Test-Path -LiteralPath (Join-Path $stageDir $required))) { throw "The extracted PowerShell ZIP does not contain '$required'." }
   }
 
-  # Remove any legacy PowerShell 7 MSI (7.0-7.6) first. Intune only uninstalls it through
-  # 'Replace' supersedence of a kept version whose exact ProductCode is on the device; the
-  # DETECT anchor is always superseded with 'Update', and any other 7.x build is invisible
-  # to the chain, so without this the MSI stays beside the MSIX and wins on the machine PATH.
-  # Every stable MSI since 7.0 shares one UpgradeCode per platform (x86 and arm64 share
-  # one); PowerShell Preview uses {39243D76-...} and is deliberately not listed.
+  # Migration: remove a legacy PowerShell 7 MSI (7.0-7.6) and the MSIX an earlier version of this recipe
+  # provisioned, but never while a pwsh.exe is running from one - that could be the very session driving
+  # this install. A running copy is left in place (the new copy is first on PATH) and reported.
+  $pwshRunning = @(Get-Process -Name 'pwsh' -ErrorAction SilentlyContinue)
+  $pwshFromMsi = @($pwshRunning | Where-Object {
+      -not $_.Path -or
+      ($_.Path -like "$env:ProgramFiles\PowerShell\*" -and $_.Path -notlike "$installDir\*") -or
+      $_.Path -like "${env:ProgramFiles(x86)}\PowerShell\*" })
+  $pwshFromMsix = @($pwshRunning | Where-Object { -not $_.Path -or $_.Path -like '*\WindowsApps\Microsoft.PowerShell_*' })
+
+  # Every stable MSI since 7.0 shares one UpgradeCode per platform (x86 and arm64 share one);
+  # PowerShell Preview uses {39243D76-...} and is deliberately not listed.
   $legacyUpgradeCodes = @(
     '{31AB5147-9A97-4452-8443-D9709F0516E1}'  # PowerShell 7-x64
     '{1D00683B-0F84-4DB8-A64F-2F98AD42FE06}'  # PowerShell 7-x86 / PowerShell 7-arm64
   )
-  $exitCode = 0
   $msi = New-Object -ComObject WindowsInstaller.Installer
   foreach ($upgradeCode in $legacyUpgradeCodes) {
-    $productCodes = @($msi.GetType().InvokeMember('RelatedProducts', 'GetProperty', $null, $msi, @($upgradeCode)))
-    foreach ($productCode in $productCodes | Where-Object { $_ -match '^\{[0-9A-Fa-f\-]{36}\}$' }) {
+    $productCodes = @($msi.GetType().InvokeMember('RelatedProducts', 'GetProperty', $null, $msi, @($upgradeCode)) |
+      Where-Object { $_ -match '^\{[0-9A-Fa-f\-]{36}\}$' })
+    if ($productCodes.Count -gt 0 -and $pwshFromMsi.Count -gt 0) {
+      Write-Warning 'A PowerShell 7 MSI is installed and pwsh.exe is running, so the MSI was not removed.'
+      continue
+    }
+    foreach ($productCode in $productCodes) {
       $log = Join-Path $env:TEMP "PowerShell7-legacy-msi-uninstall-$($productCode.Trim('{}')).log"
       $process = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" `
         -ArgumentList "/x $productCode /qn /norestart /l*v `"$log`"" -Wait -PassThru
@@ -118,27 +121,83 @@ powerShellInstallScript: |
     }
   }
 
-  # Provision machine-wide rather than registering only the SYSTEM account, so every
-  # user, including those who sign in later, receives PowerShell.
-  Add-AppxProvisionedPackage -Online -PackagePath $package -SkipLicense -Regions 'all' | Out-Null
-  # 3010 when a legacy MSI removal left files pending a reboot (e.g. an open pwsh session).
+  # Only a machine-wide (provisioned) MSIX marks a deployment by this recipe; a copy a user installed from
+  # the Store or winget is theirs and is left alone.
+  $provisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Microsoft.PowerShell')
+  if ($provisioned.Count -gt 0) {
+    if ($pwshFromMsix.Count -gt 0) {
+      Write-Warning 'The PowerShell MSIX is provisioned and pwsh.exe is running, so the MSIX was not removed.'
+    } else {
+      foreach ($appx in @(Get-AppxPackage -AllUsers -Name 'Microsoft.PowerShell')) {
+        Remove-AppxPackage -Package $appx.PackageFullName -AllUsers -ErrorAction Stop
+      }
+      foreach ($appx in $provisioned) {
+        Remove-AppxProvisionedPackage -Online -PackageName $appx.PackageName -AllUsers -ErrorAction Stop | Out-Null
+      }
+    }
+  }
+
+  # Replace any previous ZIP install. Only processes running from this folder are stopped.
+  Get-Process -Name 'pwsh' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -like "$installDir\*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+  if (Test-Path -LiteralPath $installDir) {
+    Start-Sleep -Seconds 2
+    Remove-Item -LiteralPath $installDir -Recurse -Force
+  }
+  New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+  Copy-Item -Path (Join-Path $stageDir '*') -Destination $installDir -Recurse -Force
+  Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+  if (-not (Test-Path -LiteralPath (Join-Path $installDir 'pwsh.exe'))) { throw "pwsh.exe is missing from '$installDir' after the copy." }
+
+  # Machine PATH, first, like the MSI's ADD_PATH=1 (but ahead of any legacy copy). The raw value and its
+  # registry type are preserved so %SystemRoot%-style entries stay unexpanded.
+  $envKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+  try {
+    $rawPath = [string]$envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $pathKind = $envKey.GetValueKind('Path')
+    $entries = @($rawPath -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $installDir })
+    $envKey.SetValue('Path', ((@($installDir) + $entries) -join ';'), $pathKind)
+  } finally { $envKey.Dispose() }
+  # Best effort: setting a machine variable makes Windows broadcast the environment change to running shells.
+  try { [Environment]::SetEnvironmentVariable('YARDSTICK_PWSH_ENV_REFRESH', '1', 'Machine'); [Environment]::SetEnvironmentVariable('YARDSTICK_PWSH_ENV_REFRESH', $null, 'Machine') } catch { }
+
+  # Add/Remove Programs entry (its own key; the MSI's is never touched).
+  New-Item -Path $arpKey -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'DisplayName' -Value 'PowerShell 7 (x64 ZIP)' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'DisplayVersion' -Value '<version>' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'Publisher' -Value 'Microsoft Corporation' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'InstallLocation' -Value $installDir -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'NoModify' -Value 1 -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'NoRepair' -Value 1 -PropertyType DWord -Force | Out-Null
+
+  # 3010 when a legacy MSI removal left files pending a reboot.
   exit $exitCode
 powerShellUninstallScript: |
   $ErrorActionPreference = 'Stop'
+  $installDir = Join-Path $env:ProgramFiles 'PowerShell\7-zip'
+  $arpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PowerShell7-ZIP'
 
-  # Stop only processes running from this MSIX; an MSI or portable pwsh is left alone.
+  # Stop only processes running from this ZIP install; an MSI, MSIX or other portable pwsh is left alone.
   Get-Process -Name 'pwsh' -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -like '*\WindowsApps\Microsoft.PowerShell_*' } |
-    Stop-Process -Force -ErrorAction SilentlyContinue
+    Where-Object { $_.Path -like "$installDir\*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 2
+  if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force }
 
-  # Remove registered copies first, then the machine-wide provisioning so Windows does
-  # not register PowerShell again for users who sign in later. The exact package name
-  # keeps Microsoft.PowerShell-LTS and Microsoft.PowerShellPreview untouched.
-  foreach ($package in @(Get-AppxPackage -AllUsers -Name 'Microsoft.PowerShell')) {
-    Remove-AppxPackage -Package $package.PackageFullName -AllUsers -ErrorAction Stop
-  }
-  foreach ($package in @(Get-AppxProvisionedPackage -Online | Where-Object DisplayName -eq 'Microsoft.PowerShell')) {
-    Remove-AppxProvisionedPackage -Online -PackageName $package.PackageName -AllUsers -ErrorAction Stop | Out-Null
+  $envKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+  try {
+    $rawPath = [string]$envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $pathKind = $envKey.GetValueKind('Path')
+    $entries = @($rawPath -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $installDir })
+    $envKey.SetValue('Path', ($entries -join ';'), $pathKind)
+  } finally { $envKey.Dispose() }
+  try { [Environment]::SetEnvironmentVariable('YARDSTICK_PWSH_ENV_REFRESH', '1', 'Machine'); [Environment]::SetEnvironmentVariable('YARDSTICK_PWSH_ENV_REFRESH', $null, 'Machine') } catch { }
+
+  Remove-Item -LiteralPath $arpKey -Recurse -Force -ErrorAction SilentlyContinue
+
+  # Remove the (now empty) parent only when nothing else - an MSI's 7 folder, Preview - lives in it.
+  $parentDir = Split-Path -Parent $installDir
+  if ((Test-Path -LiteralPath $parentDir) -and -not (Get-ChildItem -LiteralPath $parentDir -Force -ErrorAction SilentlyContinue)) {
+    Remove-Item -LiteralPath $parentDir -Force -ErrorAction SilentlyContinue
   }
   exit 0
 iconFile: powershell7.png
@@ -148,40 +207,39 @@ publisher: Microsoft Corporation
 description: |
   A free, cross-platform, open-source shell and scripting language.
 
-  Installed machine-wide from Microsoft's MSIX package (Microsoft dropped the MSI in PowerShell 7.7). pwsh.exe is available to signed-in users through an app execution alias; unlike the former MSI it is not on the machine PATH and cannot be run by SYSTEM services, scheduled tasks or PowerShell remoting.
+  Installed machine-wide from Microsoft's ZIP package (Microsoft dropped the MSI in PowerShell 7.7) into Program Files\PowerShell\7-zip, with pwsh.exe added to the machine PATH so users, services, scheduled tasks and PowerShell remoting can run it, as with the former MSI. A legacy PowerShell 7 MSI, or the MSIX from an earlier version of this app, is removed when it is not in use.
 detectionType: script
 detectionScript: |
-  # Provisioned packages and registered packages both report the package's own version
-  # (7.7.0.0). A registered copy counts too, so a machine where a user already installed
-  # PowerShell from the Store or winget is not reinstalled over or removed by this app.
-  $expected = [version]'<version>'
-
-  # A legacy PowerShell 7 MSI still on the device means the migration is not finished
-  # (it would shadow the MSIX on PATH), so report Not Detected and let the install remove it.
-  $msi = New-Object -ComObject WindowsInstaller.Installer
-  foreach ($upgradeCode in '{31AB5147-9A97-4452-8443-D9709F0516E1}', '{1D00683B-0F84-4DB8-A64F-2F98AD42FE06}') {
-    if (@($msi.GetType().InvokeMember('RelatedProducts', 'GetProperty', $null, $msi, @($upgradeCode)) | Where-Object { $_ }).Count -gt 0) {
-      Write-Output 'Not Detected'
-      exit 1
-    }
+  # The ZIP install is detected by its own ARP entry plus the real pwsh.exe on disk. A standard MSI or MSIX
+  # PowerShell elsewhere on the device (including the one running a test harness) is deliberately not counted.
+  $expectedText = '<version>'
+  $expected = $null
+  if (-not [version]::TryParse($expectedText, [ref]$expected)) {
+    Write-Output 'Not Detected'
+    exit 1
   }
 
-  $installed = @(
-    Get-AppxProvisionedPackage -Online | Where-Object DisplayName -eq 'Microsoft.PowerShell' | ForEach-Object { $_.Version }
-    Get-AppxPackage -AllUsers -Name 'Microsoft.PowerShell' | ForEach-Object { $_.Version }
-  )
-  foreach ($candidate in $installed) {
-    $found = $null
-    # A provisioned msixbundle reports its build-timestamp version (2026.x), which says nothing
-    # about the PowerShell release, so only product-style versions are compared.
-    if ([version]::TryParse([string]$candidate, [ref]$found) -and $found.Major -lt 100 -and $found -ge $expected) {
-      Write-Output 'Detected'
-      exit 0
-    }
+  $installDir = Join-Path $env:ProgramFiles 'PowerShell\7-zip'
+  $pwshExe = Join-Path $installDir 'pwsh.exe'
+  $props = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PowerShell7-ZIP' -ErrorAction SilentlyContinue
+  if (-not $props -or -not (Test-Path -LiteralPath $pwshExe)) {
+    Write-Output 'Not Detected'
+    exit 1
+  }
+
+  $arpVersion = $null
+  $info = (Get-Item -LiteralPath $pwshExe).VersionInfo
+  $fileVersion = [version]('{0}.{1}.{2}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart)
+  if ([version]::TryParse([string]$props.DisplayVersion, [ref]$arpVersion) -and $arpVersion -ge $expected -and $fileVersion -ge $expected) {
+    Write-Output 'Detected'
+    exit 0
   }
   Write-Output 'Not Detected'
   exit 1
-# Replace (not in-place Update) so kept MSI versions are uninstalled by Intune first. That alone
-# does not cover the DETECT anchor (always 'Update') or MSI builds outside the kept versions, so the
-# install script also removes any legacy PowerShell 7 MSI and detection fails while one remains.
+architecture: x64
+installExperience: system
+restartBehavior: suppress
+minOSVersion: W10_20H2
+# Replace (not in-place Update) so kept older versions of this app are uninstalled by Intune first.
+# The install script also removes a legacy MSI or the earlier MSIX when they are not in use.
 uninstallPreviousVersion: true
