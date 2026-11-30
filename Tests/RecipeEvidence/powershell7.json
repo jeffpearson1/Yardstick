@@ -2,18 +2,18 @@
   "schemaVersion": 1,
   "recipeId": "powershell7",
   "recipePath": "Recipes/powershell7.yaml",
-  "recipeSha256": "b4c243bf60ac2718390a7615960d8c5e71dd4e0a74bde45bb61530b8686b8d8b",
-  "validated": false,
-  "verdict": "NotValidated",
-  "reason": "no live install test of this recipe has passed; the latest install test was: Validated",
-  "testedAt": "2026-11-23T22:41:36Z",
-  "studioVersion": "0.9.0",
+  "recipeSha256": "6a50f9f4fbe4c059f19cc33586b4ba1563c271eecf780dd7d795e04dfae16740",
+  "validated": true,
+  "verdict": "ValidatedWithWarnings",
+  "reason": "",
+  "testedAt": "2026-11-30T15:57:37Z",
+  "studioVersion": "0.13.0",
   "installExperience": "system",
   "installer": {
-    "fileName": "PowerShell-7.7.0-win-x64.msix",
+    "fileName": "PowerShell-7.7.0-win-x64.zip",
     "version": "7.7.0",
-    "sha256": "6F213CA80C88103B51A5B1C3B2222B5E8FC1007B37A7EC3DAAD57AB1692C4186",
-    "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+    "sha256": "7C74E03B20A75B59715847439D046A6214B1863EE79B187872980F139BB4A05F",
+    "signer": ""
   },
   "phases": [
     {
@@ -23,8 +23,8 @@
     },
     {
       "name": "Download",
-      "status": "Pass",
-      "detail": "PowerShell-7.7.0-win-x64.msix v7.7.0 signature=Valid"
+      "status": "Warn",
+      "detail": "PowerShell-7.7.0-win-x64.zip v7.7.0 signature=UnknownError"
     },
     {
       "name": "PreDetect",
