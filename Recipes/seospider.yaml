@@ -1,13 +1,33 @@
-url: https://www.screamingfrog.co.uk/seo-spider/
+url: https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/s/ScreamingFrog/SEOSpider
 urlRedirects: false
 preDownloadScript: |
-  $page = Invoke-WebRequest -Uri $url -UseBasicParsing
-  $match = [regex]::Match([string]$page.Content, 'https://download\.screamingfrog\.co\.uk/products/seo-spider/ScreamingFrogSEOSpider-(?<version>[0-9]+(?:\.[0-9]+)+)\.exe')
-  if (-not $match.Success) { throw 'The current Screaming Frog Windows installer link was not found.' }
-  $version = $match.Groups['version'].Value
-  $url = $match.Value
+  # www.screamingfrog.co.uk now answers every automated request with a Cloudflare
+  # challenge (HTTP 403 "Just a moment...", seen 2026-11-24), so the product page can
+  # no longer be read. The download host, download.screamingfrog.co.uk, is not behind
+  # the challenge. Microsoft's winget-pkgs repository is community-maintained and may
+  # lag the vendor by a few days, but the installer it names is Screaming Frog's own
+  # file on that host, and the manifest's SHA256 is checked after download.
+  $entries = Invoke-YardstickGitHubApi $url
+  $version = ($entries |
+      Where-Object { $_.type -eq 'dir' -and $_.name -match '^[0-9]+(\.[0-9]+)+$' } |
+      Sort-Object { [version]$_.name } -Descending |
+      Select-Object -First 1).name
+  if (-not $version) { throw 'No Screaming Frog SEO Spider version was found in the winget-pkgs manifest index.' }
+  $manifest = Invoke-YardstickGitHubRaw "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/s/ScreamingFrog/SEOSpider/$version/ScreamingFrog.SEOSpider.installer.yaml"
+  if ($manifest -is [byte[]]) { $manifest = [System.Text.Encoding]::UTF8.GetString($manifest) }
+  $installer = [regex]::Match($manifest, '(?s)Architecture:\s*x64.*?InstallerUrl:\s*(?<url>\S+).*?InstallerSha256:\s*(?<sha>[0-9A-Fa-f]{64})')
+  if (-not $installer.Success) { throw "The winget-pkgs manifest for SEO Spider $version listed no x64 installer." }
+  $url = $installer.Groups['url'].Value
+  # Only accept the vendor's own download host; never a third-party mirror.
+  if (([Uri]$url).Host -ne 'download.screamingfrog.co.uk') { throw "The winget-pkgs manifest for SEO Spider $version points at '$url', not download.screamingfrog.co.uk." }
+  $seoSpiderSha256 = $installer.Groups['sha'].Value.ToUpperInvariant()
   $fileName = [IO.Path]::GetFileName(([Uri]$url).AbsolutePath)
   $fileDetectionVersion = $version
+postDownloadScript: |
+  $actualSha256 = (Get-FileHash -LiteralPath (Join-Path $PWD.ProviderPath $fileName) -Algorithm SHA256).Hash
+  if ($actualSha256 -ne $seoSpiderSha256) {
+    throw "Downloaded $fileName has SHA256 $actualSha256, but the winget-pkgs manifest for $version lists $seoSpiderSha256."
+  }
 installScript: <filename> /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 uninstallScript: '"%ProgramFiles(x86)%\Screaming Frog SEO Spider\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
 iconFile: seospider.png

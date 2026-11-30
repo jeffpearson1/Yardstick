@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "seospider",
+  "recipePath": "Recipes/seospider.yaml",
+  "recipeSha256": "82293e67088edc7628c8abb345f0322d7b0133f134ad10fbff6168dc4f865ecf",
+  "validated": true,
+  "verdict": "Validated",
+  "reason": "",
+  "testedAt": "2026-11-30T15:28:55Z",
+  "studioVersion": "0.13.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "ScreamingFrogSEOSpider-25.2.exe",
+    "version": "25.2",
+    "sha256": "17319C0AD674B8C1A9DB9D216E08A7734939AF583BD622FB0F2ACDB64D9B2EB8",
+    "signer": "CN=Screaming Frog Ltd, O=Screaming Frog Ltd, L=Henley-on-Thames, C=GB"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "ScreamingFrogSEOSpider-25.2.exe v25.2 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (file/version: 'C:\\Program Files (x86)\\Screaming Frog SEO Spider\\ScreamingFrogSEOSpider.exe' does not exist)"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='ScreamingFrogSEOSpider-25.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "file/version: 'C:\\Program Files (x86)\\Screaming Frog SEO Spider\\ScreamingFrogSEOSpider.exe' version '25.2' greaterThanOrEqual '25.2'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='\"%ProgramFiles(x86)%\\Screaming Frog SEO Spider\\unins000.exe\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "file/version: 'C:\\Program Files (x86)\\Screaming Frog SEO Spider\\ScreamingFrogSEOSpider.exe' does not exist"
+    },
+    {
+      "name": "Residue",
+      "status": "Pass",
+      "detail": "0 ARP entries and 0 directories remain"
+    }
+  ]
+}
