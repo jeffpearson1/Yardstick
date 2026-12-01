@@ -129,6 +129,7 @@ function Get-YardstickDefaultPreferences {
         bitsStallTimeoutMinutes                     = 15
 
         syncSharedContent                           = $false
+        syncOverrideDeletions                       = $false
         developmentOnly                             = $false
 
         syncRecipes                                 = $false
