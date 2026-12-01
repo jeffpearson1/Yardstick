@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "recipeId": "powershell7",
   "recipePath": "Recipes/powershell7.yaml",
-  "recipeSha256": "f13e88261106a489e0a4a2a920e46482f5ee51b3b417bdea9527d29206d7e1bc",
+  "recipeSha256": "cbcb7520f4b055fc89545f1c3b6036b42add2100cde4948b03ddb0162a872af4",
   "validated": true,
   "verdict": "ValidatedWithWarnings",
   "reason": "",
-  "testedAt": "2026-11-30T21:59:44Z",
+  "testedAt": "2026-12-01T04:12:24Z",
   "studioVersion": "0.13.1",
   "installExperience": "system",
   "installer": {

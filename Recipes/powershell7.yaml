@@ -5,11 +5,10 @@
 # deploys the official x64 ZIP from the PowerShell/PowerShell GitHub release and reproduces what the MSI did:
 # files under Program Files, pwsh.exe on the machine PATH, and an Add/Remove Programs entry.
 #
-# Install location: Program Files\PowerShell\7-zip, deliberately NOT the MSI's Program Files\PowerShell\7.
-# A device (or the recipe test harness) can be running pwsh.exe from a standard MSI install; overwriting or
-# deleting that folder would fail on locked files or kill the running host. The ZIP install owns its own
-# folder, ARP key and PATH entry, so install, detection and uninstall never touch software this recipe did not
-# install. The folder is placed first on the machine PATH so new sessions resolve the newest pwsh.
+# Install location: Program Files\PowerShell\7, the same folder the MSI used. Because a legacy MSI may own that
+# folder (and may be running, e.g. the recipe test harness), the install first removes the MSI and aborts
+# without touching the folder if the MSI is still present. The ZIP install has its own ARP key and PATH entry,
+# and detection and uninstall rely on that key. The folder is placed first on the machine PATH.
 #
 # Migration: a legacy PowerShell 7 MSI (7.0-7.6) or the MSIX that an earlier version of this recipe
 # provisioned is removed during install, but only when no pwsh.exe is running from it. A running copy is left
@@ -76,9 +75,10 @@ powerShellInstallScript: |
 
   $package = Join-Path $PSScriptRoot '<filename>'
   if (-not (Test-Path -LiteralPath $package)) { throw "The PowerShell ZIP was not found at '$package'." }
-  $installDir = Join-Path $env:ProgramFiles 'PowerShell\7-zip'
+  $installDir = Join-Path $env:ProgramFiles 'PowerShell\7'
   $arpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PowerShell7-ZIP'
   $exitCode = 0
+  $msiRemains = $false
 
   # Stage and verify the new files before touching anything that is installed.
   $stageDir = Join-Path $PSScriptRoot 'pwsh-stage'
@@ -94,7 +94,7 @@ powerShellInstallScript: |
   $pwshRunning = @(Get-Process -Name 'pwsh' -ErrorAction SilentlyContinue)
   $pwshFromMsi = @($pwshRunning | Where-Object {
       -not $_.Path -or
-      ($_.Path -like "$env:ProgramFiles\PowerShell\*" -and $_.Path -notlike "$installDir\*") -or
+      $_.Path -like "$env:ProgramFiles\PowerShell\*" -or
       $_.Path -like "${env:ProgramFiles(x86)}\PowerShell\*" })
   $pwshFromMsix = @($pwshRunning | Where-Object { -not $_.Path -or $_.Path -like '*\WindowsApps\Microsoft.PowerShell_*' })
 
@@ -110,6 +110,7 @@ powerShellInstallScript: |
       Where-Object { $_ -match '^\{[0-9A-Fa-f\-]{36}\}$' })
     if ($productCodes.Count -gt 0 -and $pwshFromMsi.Count -gt 0) {
       Write-Warning 'A PowerShell 7 MSI is installed and pwsh.exe is running, so the MSI was not removed.'
+      $msiRemains = $true
       continue
     }
     foreach ($productCode in $productCodes) {
@@ -138,6 +139,9 @@ powerShellInstallScript: |
       }
     }
   }
+
+  # The folder is shared with the MSI, so never replace it while an MSI install still owns it.
+  if ($msiRemains) { throw "A PowerShell 7 MSI is still installed in '$installDir' and in use; close pwsh.exe and retry." }
 
   # Replace any previous ZIP install. Only processes running from this folder are stopped.
   Get-Process -Name 'pwsh' -ErrorAction SilentlyContinue |
@@ -188,10 +192,10 @@ powerShellInstallScript: |
   exit $exitCode
 powerShellUninstallScript: |
   $ErrorActionPreference = 'Stop'
-  $installDir = Join-Path $env:ProgramFiles 'PowerShell\7-zip'
+  $installDir = Join-Path $env:ProgramFiles 'PowerShell\7'
   $arpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PowerShell7-ZIP'
 
-  # Stop only processes running from this ZIP install; an MSI, MSIX or other portable pwsh is left alone.
+  # Stop only processes running from this ZIP install; an MSIX or other portable pwsh is left alone.
   Get-Process -Name 'pwsh' -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -like "$installDir\*" } | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 2
@@ -207,7 +211,13 @@ powerShellUninstallScript: |
   try { [Environment]::SetEnvironmentVariable('YARDSTICK_PWSH_ENV_REFRESH', '1', 'Machine'); [Environment]::SetEnvironmentVariable('YARDSTICK_PWSH_ENV_REFRESH', $null, 'Machine') } catch { }
 
   Remove-Item -LiteralPath $arpKey -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\PowerShell 7 (x64 ZIP).lnk') -Force -ErrorAction SilentlyContinue
+  # Retry: the shell or search indexer can briefly hold a freshly created shortcut; a leftover must not pass silently.
+  $lnkPath = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\PowerShell 7 (x64 ZIP).lnk'
+  for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $lnkPath); $i++) {
+    Remove-Item -LiteralPath $lnkPath -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $lnkPath) { Start-Sleep -Seconds 2 }
+  }
+  if (Test-Path -LiteralPath $lnkPath) { Remove-Item -LiteralPath $lnkPath -Force -ErrorAction Stop }
 
   # Remove the (now empty) parent only when nothing else - an MSI's 7 folder, Preview - lives in it.
   $parentDir = Split-Path -Parent $installDir
@@ -222,7 +232,7 @@ publisher: Microsoft Corporation
 description: |
   A free, cross-platform, open-source shell and scripting language.
 
-  Installed machine-wide from Microsoft's ZIP package (Microsoft dropped the MSI in PowerShell 7.7) into Program Files\PowerShell\7-zip, with pwsh.exe added to the machine PATH so users, services, scheduled tasks and PowerShell remoting can run it, as with the former MSI. A legacy PowerShell 7 MSI, or the MSIX from an earlier version of this app, is removed when it is not in use.
+  Installed machine-wide from Microsoft's ZIP package (Microsoft dropped the MSI in PowerShell 7.7) into Program Files\PowerShell\7, with pwsh.exe added to the machine PATH so users, services, scheduled tasks and PowerShell remoting can run it, as with the former MSI. A legacy PowerShell 7 MSI, or the MSIX from an earlier version of this app, is removed when it is not in use.
 detectionType: script
 detectionScript: |
   # The ZIP install is detected by its own ARP entry plus the real pwsh.exe on disk. A standard MSI or MSIX
@@ -234,7 +244,7 @@ detectionScript: |
     exit 1
   }
 
-  $installDir = Join-Path $env:ProgramFiles 'PowerShell\7-zip'
+  $installDir = Join-Path $env:ProgramFiles 'PowerShell\7'
   $pwshExe = Join-Path $installDir 'pwsh.exe'
   $props = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PowerShell7-ZIP' -ErrorAction SilentlyContinue
   if (-not $props -or -not (Test-Path -LiteralPath $pwshExe)) {
