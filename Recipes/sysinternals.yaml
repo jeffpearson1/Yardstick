@@ -26,8 +26,10 @@ powerShellInstallScript: |
   $installDir = Join-Path $env:ProgramFiles 'Sysinternals'
   $extractDir = Join-Path (Get-Location) 'sysinternals-extract'
   Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
-  New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
-  Expand-Archive -LiteralPath '.\<filename>' -DestinationPath $extractDir -Force
+  # Expand-Archive can resolve to a PowerShell 7 Archive module that fails under Windows
+  # PowerShell, so call .NET directly (the 2-argument overload exists on every runtime).
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory((Join-Path (Get-Location) '<filename>'), $extractDir)
 
   if (-not (Test-Path -LiteralPath (Join-Path $extractDir 'procexp64.exe'))) {
     throw 'Expanded Sysinternals Suite does not contain procexp64.exe.'
@@ -41,6 +43,30 @@ powerShellInstallScript: |
   # this from the user hive, so also seed the default profile for new users.
   New-Item -Path 'HKLM:\SOFTWARE\Sysinternals' -Force | Out-Null
   New-ItemProperty -Path 'HKLM:\SOFTWARE\Sysinternals' -Name 'EulaAccepted' -Value 1 -PropertyType DWord -Force | Out-Null
+
+  # Create Start Menu shortcuts for GUI tools only; prefer x64 builds and skip ARM64.
+  $menuDir = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Sysinternals Suite'
+  Remove-Item -LiteralPath $menuDir -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Path $menuDir -Force | Out-Null
+  $shell = New-Object -ComObject WScript.Shell
+  $guiTools = @(
+    'adexplorer', 'autoruns', 'bginfo', 'cacheset', 'dbgview', 'desktops', 'disk2vhd',
+    'diskmon', 'notmyfault', 'procexp', 'procmon', 'rammap', 'rdcman', 'shareenum',
+    'shellrunas', 'tcpview', 'vmmap', 'winobj', 'zoomit'
+  )
+  $allExes = Get-ChildItem -LiteralPath $installDir -Filter '*.exe' -File
+  foreach ($exe in $allExes) {
+    $base = $exe.BaseName
+    if ($base -match '64a$') { continue }
+    if ($base -notmatch '64$' -and (Test-Path -LiteralPath (Join-Path $installDir "${base}64.exe"))) { continue }
+    $label = $base -replace '64$', ''
+    if ($label.ToLowerInvariant() -notin $guiTools) { continue }
+    $lnk = $shell.CreateShortcut((Join-Path $menuDir "$label.lnk"))
+    $lnk.TargetPath = $exe.FullName
+    $lnk.WorkingDirectory = $installDir
+    $lnk.Save()
+  }
+  [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
 
   $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
   if (($machinePath -split ';') -notcontains $installDir) {
@@ -67,6 +93,8 @@ powerShellUninstallScript: |
   Start-Sleep -Seconds 2
 
   if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force -ErrorAction SilentlyContinue }
+
+  Remove-Item -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Sysinternals Suite') -Recurse -Force -ErrorAction SilentlyContinue
 
   $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
   $newPath = (($machinePath -split ';') | Where-Object { $_ -and ($_ -ne $installDir) }) -join ';'

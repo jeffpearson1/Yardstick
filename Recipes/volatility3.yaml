@@ -32,7 +32,9 @@ powerShellInstallScript: |
   $extractDir = Join-Path (Get-Location) 'volatility3-extract'
   if (Test-Path $extractDir) { Remove-Item $extractDir -Recurse -Force }
   New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
-  Expand-Archive -LiteralPath '.\<filename>' -DestinationPath $extractDir -Force
+  # Not Expand-Archive: a PowerShell 7 Archive module on PSModulePath can shadow it and fail under 5.1.
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory((Join-Path (Get-Location) '<filename>'), $extractDir)
 
   $volExe = Get-ChildItem -Path $extractDir -Filter 'vol.exe' -Recurse -File | Select-Object -First 1
   if (-not $volExe) { throw 'Could not locate vol.exe in the downloaded ZIP.' }
@@ -46,6 +48,25 @@ powerShellInstallScript: |
   if (($machinePath -split ';') -notcontains $installDir) {
     [Environment]::SetEnvironmentVariable('Path', (($machinePath.TrimEnd(';'), $installDir) -join ';'), 'Machine')
   }
+
+  # vol.exe and volshell.exe are console tools that exit at once when started without arguments,
+  # so the Start menu entries open a command prompt in which they are ready to use.
+  $startDir = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Volatility 3'
+  New-Item -ItemType Directory -Path $startDir -Force | Out-Null
+  $shell = New-Object -ComObject WScript.Shell
+  $links = @(
+    @{ Name = 'Volatility 3 Command Prompt'; Args = '/k "echo Run vol.exe -h for help, or volshell.exe for the interactive shell."' }
+  )
+  foreach ($l in $links) {
+    $lnk = $shell.CreateShortcut((Join-Path $startDir ($l.Name + '.lnk')))
+    $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    $lnk.Arguments = $l.Args
+    $lnk.WorkingDirectory = $installDir
+    $lnk.IconLocation = (Join-Path $installDir 'vol.exe') + ',0'
+    $lnk.Description = 'Command prompt in the Volatility 3 folder'
+    $lnk.Save()
+  }
+  [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
 
   # There is no vendor installer, so publish an ARP entry ourselves. This is what the
   # detection script reads and it also makes the package visible in Programs and Features.
@@ -66,6 +87,9 @@ powerShellUninstallScript: |
   $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
   $newPath = (($machinePath -split ';') | Where-Object { $_ -and ($_ -ne $installDir) }) -join ';'
   [Environment]::SetEnvironmentVariable('Path', $newPath, 'Machine')
+
+  $startDir = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Volatility 3'
+  if (Test-Path $startDir) { Remove-Item $startDir -Recurse -Force -ErrorAction SilentlyContinue }
 
   Remove-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Volatility3' -Recurse -Force -ErrorAction SilentlyContinue
 iconFile: volatility3.png

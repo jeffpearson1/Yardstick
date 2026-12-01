@@ -16,7 +16,9 @@ powerShellInstallScript: |
   $extractDir = Join-Path (Get-Location) 'exiftool-extract'
   if (Test-Path $extractDir) { Remove-Item $extractDir -Recurse -Force }
   New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
-  Expand-Archive -LiteralPath '.\<filename>' -DestinationPath $extractDir -Force
+  # Expand-Archive can resolve to a PowerShell 7 Archive module that fails under the harness; use .NET directly.
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory((Join-Path (Get-Location) '<filename>'), $extractDir)
   $exe = Get-ChildItem -Path $extractDir -Filter 'exiftool*.exe' -Recurse | Select-Object -First 1
   if (-not $exe) { throw 'Could not locate the ExifTool executable in the downloaded ZIP.' }
   $sourceRoot = $exe.DirectoryName
@@ -30,7 +32,21 @@ powerShellInstallScript: |
     [Environment]::SetEnvironmentVariable('Path', (($machinePath.TrimEnd(';'), $installDir) -join ';'), 'Machine')
   }
   Remove-Item $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+  # ExifTool is a console tool, so the shortcut opens a command prompt in the install folder.
+  $startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\ExifTool'
+  New-Item -ItemType Directory -Path $startMenu -Force | Out-Null
+  $shell = New-Object -ComObject WScript.Shell
+  $lnk = $shell.CreateShortcut((Join-Path $startMenu 'ExifTool Command Prompt.lnk'))
+  $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\cmd.exe'
+  $lnk.Arguments = '/k exiftool -ver'
+  $lnk.WorkingDirectory = $installDir
+  $lnk.IconLocation = (Join-Path $installDir 'exiftool.exe') + ',0'
+  $lnk.Description = 'Command prompt with ExifTool on the path'
+  $lnk.Save()
+  [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
 powerShellUninstallScript: |
+  $startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\ExifTool'
+  if (Test-Path $startMenu) { Remove-Item $startMenu -Recurse -Force -ErrorAction SilentlyContinue }
   $installDir = Join-Path $env:ProgramFiles 'ExifTool'
   if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force -ErrorAction SilentlyContinue }
   $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
