@@ -1,8 +1,8 @@
 <div align="center">
    <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="Branding/yardstick_logo_white_text_transparent_bg.png">
-   <source media="(prefers-color-scheme: light)" srcset="Branding/yardstick_logo_transparent.png">
-   <img alt="Yardstick Logo" src="Branding/yardstick_logo_transparent.png" style="width: 350px;">
+   <source media="(prefers-color-scheme: dark)" srcset="Branding/yardstick_dark_no_halo.png">
+   <source media="(prefers-color-scheme: light)" srcset="Branding/yardstick_logo_no_halo.png">
+   <img alt="Yardstick Logo" src="Branding/yardstick_logo_no_halo.png" style="width: 350px;">
    </picture>
 </div>
 
