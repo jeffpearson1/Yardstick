@@ -45,7 +45,7 @@ powerShellInstallScript: |
   New-ItemProperty -Path 'HKLM:\SOFTWARE\Sysinternals' -Name 'EulaAccepted' -Value 1 -PropertyType DWord -Force | Out-Null
 
   # All-users Start Menu folder with one shortcut per tool. Where a name64.exe exists it is used
-  # (named without the suffix) in place of the 32-bit exe; ARM64 (*a64.exe) builds are skipped.
+  # (named without the suffix) in place of the 32-bit exe; ARM64 (*64a.exe) builds are skipped.
   $menuDir = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Sysinternals Suite'
   Remove-Item -LiteralPath $menuDir -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Path $menuDir -Force | Out-Null
@@ -53,7 +53,7 @@ powerShellInstallScript: |
   $allExes = Get-ChildItem -LiteralPath $installDir -Filter '*.exe' -File
   foreach ($exe in $allExes) {
     $base = $exe.BaseName
-    if ($base -match 'a64$') { continue }
+    if ($base -match '64a$') { continue }
     if ($base -notmatch '64$' -and (Test-Path -LiteralPath (Join-Path $installDir "${base}64.exe"))) { continue }
     $label = $base -replace '64$', ''
     $lnk = $shell.CreateShortcut((Join-Path $menuDir "$label.lnk"))
