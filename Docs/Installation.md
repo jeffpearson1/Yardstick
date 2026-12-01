@@ -406,7 +406,9 @@ change. The example file lists them all with explanations. In particular:
   recipe overrides. Set it to `true` and point `SharedIcons` and
   `SharedRecipeOverrides` at the shared copies (the installer asks for them); each run,
   and each recipe harness script, syncs them in both directions before it reads any
-  recipe. See [Shared overrides](WritingRecipes.md#shared-overrides).
+  recipe. Add `syncOverrideDeletions: true` to have overrides deleted locally
+  deleted from the shared file too. See
+  [Shared overrides](WritingRecipes.md#shared-overrides).
 - **`syncRecipes`** downloads recipes from GitHub at the start of every run, from
   `recipeRepository` and any `additionalRecipeRepositories`. See
   [Recipe repositories](#recipe-repositories).

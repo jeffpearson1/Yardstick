@@ -7,6 +7,16 @@ All notable changes to Yardstick are recorded here. Versions follow
 
 ### Added
 
+- **Local override deletions can reach the shared file.** With
+  `syncOverrideDeletions: true` (and `syncSharedContent` on), a field or entry
+  deleted from `Local\recipeOverrides.yaml` is deleted from the
+  `SharedRecipeOverrides` file at the next sync. A field changed on the share since
+  the last sync is kept there with a warning; entries only the shared file has, and
+  everything when the local file has gone missing or empty, are left alone. The
+  sync state (`recipeOverrides.shared.sync.json`) now records which fields the
+  local file held, so deletions are written through from the second sync after
+  upgrading. Off by default.
+
 - **A normal run finishes an upload an earlier run left half-done.** When the run
   that uploaded a version failed before renaming the old version, moving its
   assignments and attaching supersedence, two published apps hold the same display

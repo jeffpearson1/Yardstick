@@ -260,6 +260,88 @@ Describe "Sync-YardstickSharedRecipeOverrides" {
         (Get-Entries $script:share)['zoom'].scopeTags | Should -Be @('A')
     }
 
+    It "With PushDeletions, deletes from the shared file what was deleted locally, but never share-only entries" {
+        Set-TestFile $script:share '# Team', 'jasp:', '  scopeTags:', "    - 'A'", 'keep:', '  notes: share only', 'zoom:', '  scopeTags:', "    - 'A'", "  notes: 'x'"
+        Set-TestFile $script:local 'jasp:', '  scopeTags:', "    - 'A'", 'zoom:', '  scopeTags:', "    - 'A'", "  notes: 'x'"
+        Invoke-Sync | Out-Null
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'"
+
+        $result = Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions
+        @($result.Deleted | Sort-Object) | Should -Be @('jasp: scopeTags', 'zoom: notes')
+        $result.Warnings | Should -BeNullOrEmpty
+        Get-Content -LiteralPath $script:share | Should -Be @('# Team', 'keep:', '  notes: share only', 'zoom:', '  scopeTags:', "    - 'A'")
+        (Get-FileHash $script:cache).Hash | Should -Be (Get-FileHash $script:share).Hash
+
+        $again = Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions
+        $again.Deleted + $again.Pushed + $again.Pulled + $again.Removed | Should -BeNullOrEmpty
+    }
+
+    It "With PushDeletions, keeps a field deleted locally that has changed on the share since" {
+        Set-TestFile $script:share 'zoom:', '  scopeTags:', "    - 'A'"
+        Set-TestFile $script:local 'jasp:', '  notes: mine', 'zoom:', '  scopeTags:', "    - 'A'"
+        Invoke-Sync | Out-Null
+        Set-TestFile $script:share 'jasp:', '  notes: mine', 'zoom:', '  scopeTags:', "    - 'Shared'"
+        Set-TestFile $script:local 'jasp:', '  notes: mine'
+
+        $result = Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions
+        $result.Deleted | Should -BeNullOrEmpty
+        $result.Warnings | Should -BeLike '*zoom: scopeTags was deleted here but has changed*'
+        (Get-Entries $script:share)['zoom'].scopeTags | Should -Be @('Shared')
+        (Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions).Warnings |
+            Should -BeNullOrEmpty -Because 'the deletion is reported once, then the shared value simply applies'
+    }
+
+    It "With PushDeletions, deletes nothing when the local file has gone missing or empty" {
+        Set-TestFile $script:share 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  scopeTags:', "    - 'A'"
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  scopeTags:', "    - 'A'"
+        Invoke-Sync | Out-Null
+        Remove-Item -LiteralPath $script:local
+
+        $result = Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions
+        $result.Deleted | Should -BeNullOrEmpty
+        $result.Warnings | Should -BeLike '*no longer exists*nothing was deleted*'
+        @((Get-Entries $script:share).Keys | Sort-Object) | Should -Be @('jasp', 'zoom')
+    }
+
+    It "With PushDeletions, deletes nothing until a sync has recorded the local fields" {
+        Set-TestFile $script:share 'zoom:', '  scopeTags:', "    - 'A'"
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  notes: mine'
+        Invoke-Sync | Out-Null
+        # A state file written before deletions were tracked has no 'local' record.
+        $statePath = [IO.Path]::ChangeExtension($script:cache, '.sync.json')
+        $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
+        $state.Remove('local')
+        $state | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $statePath
+        Set-TestFile $script:local 'jasp:', '  notes: mine'
+
+        (Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions).Deleted |
+            Should -BeNullOrEmpty
+        (Get-Entries $script:share).Keys | Should -Contain 'zoom'
+
+        Set-TestFile $script:local 'other:', '  notes: new'
+        $result = Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions
+        $result.Deleted | Should -Be @('jasp: notes')
+        @((Get-Entries $script:share).Keys | Sort-Object) | Should -Be @('other', 'zoom')
+    }
+
+    It "With PushDeletions, tries a deletion again after the shared file could not be written" {
+        Set-TestFile $script:share 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  notes: x'
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  notes: x'
+        Invoke-Sync | Out-Null
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'"
+        Set-ItemProperty -LiteralPath $script:share -Name IsReadOnly -Value $true
+        try {
+            $result = Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions
+            $result.Deleted | Should -BeNullOrEmpty
+            $result.Warnings | Should -BeLike '*Could not write 1 local change*jasp: notes*'
+        } finally {
+            Set-ItemProperty -LiteralPath $script:share -Name IsReadOnly -Value $false
+        }
+        (Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions).Deleted |
+            Should -Be @('jasp: notes')
+        (Get-Entries $script:share).Keys | Should -Be @('zoom')
+    }
+
     It "Reports a field changed on both sides until they agree, changing neither" {
         Set-TestFile $script:share 'zoom:', '  scopeTags:', "    - 'A'"
         Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'"
@@ -439,6 +521,30 @@ Describe "Invoke-YardstickSharedContentSync" {
         $messages[0].Level | Should -Be 'Info'
         $messages[1].Level | Should -Be 'Warning'
         $messages[1].Message | Should -BeLike '*zoom: scopeTags*changed both here and in the shared file*'
+    }
+
+    It "Deletes local deletions from the share only with syncOverrideDeletions" {
+        $shareFolder = New-TestFolder 'share'
+        $script:prefs.SharedIcons = $null
+        $script:prefs.SharedRecipeOverrides = Join-Path $shareFolder 'recipeOverrides.yaml'
+        Set-TestFile $script:prefs.SharedRecipeOverrides 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  notes: x'
+        Set-TestFile $script:localOverrides 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  notes: x'
+        $sync = { Invoke-YardstickSharedContentSync -Preferences $script:prefs -LocalOverridesPath $script:localOverrides -SharedOverridesCachePath $script:cache }
+        & $sync | Out-Null
+        Set-TestFile $script:localOverrides 'zoom:', '  scopeTags:', "    - 'A'"
+
+        & $sync | Out-Null
+        (Import-RecipeOverrides -Path $script:prefs.SharedRecipeOverrides).Keys | Should -Contain 'jasp'
+
+        # Deleted again, so it counts as a deletion since the last sync.
+        Set-TestFile $script:localOverrides 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  notes: x'
+        & $sync | Out-Null
+        Set-TestFile $script:localOverrides 'zoom:', '  scopeTags:', "    - 'A'"
+        $script:prefs.syncOverrideDeletions = $true
+        $messages = @(& $sync)
+        $messages.Level | Should -Be @('Info')
+        $messages[0].Message | Should -BeLike '*deleted from the share (deleted here) jasp: notes.'
+        (Import-RecipeOverrides -Path $script:prefs.SharedRecipeOverrides).Keys | Should -Not -Contain 'jasp'
     }
 
     It "Syncs without a warning when SharedRecipeOverrides is a folder" {

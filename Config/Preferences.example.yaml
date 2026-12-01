@@ -53,11 +53,17 @@ backupVersionsToKeep: 3
 #   Overrides  Entries added or changed in Local\recipeOverrides.yaml are written
 #              to the SharedRecipeOverrides file, and entries changed there are
 #              brought into the local file. Deleting an entry locally does not
-#              delete it from the share. When both sides changed the same entry,
-#              the local copy wins on this computer and a warning names it.
+#              delete it from the share unless syncOverrideDeletions is true.
+#              When both sides changed the same entry, the local copy wins on
+#              this computer and a warning names it.
 # A share that cannot be reached, or a file that is malformed, is reported and
 # skipped; the run carries on with what it last synced.
 syncSharedContent: false
+# Optional, with syncSharedContent. When true, a field or entry deleted from
+# Local\recipeOverrides.yaml is deleted from the SharedRecipeOverrides file too -
+# unless someone changed it there since the last sync, which keeps it and warns.
+# Entries that only the shared file has are never deleted.
+syncOverrideDeletions: false
 # SharedIcons: \\server\share\Intune\Icons
 # SharedRecipeOverrides: \\server\share\Intune\Yardstick\recipeOverrides.yaml
 
