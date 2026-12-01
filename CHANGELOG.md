@@ -7,6 +7,18 @@ All notable changes to Yardstick are recorded here. Versions follow
 
 ### Added
 
+- **Local override deletions can reach the shared file.** With
+  `syncOverrideDeletions: true` (and `syncSharedContent` on), a field or entry
+  deleted from `Local\recipeOverrides.yaml` is deleted from the
+  `SharedRecipeOverrides` file at the next sync. A field changed on the share since
+  the last sync is kept there with a warning; entries only the shared file has, and
+  everything when the local file has gone missing or empty, are left alone, and so
+  are deletions that would leave the shared file with no entries (other machines
+  would take that for a mistake and stop syncing). The
+  sync state (`recipeOverrides.shared.sync.json`) now records which fields the
+  local file held, so deletions are written through from the second sync after
+  upgrading. Off by default.
+
 - **A normal run finishes an upload an earlier run left half-done.** When the run
   that uploaded a version failed before renaming the old version, moving its
   assignments and attaching supersedence, two published apps hold the same display
@@ -37,6 +49,17 @@ All notable changes to Yardstick are recorded here. Versions follow
 
 ### Fixed
 
+- **Pointing `SharedRecipeOverrides` at another file no longer mixes up the two.**
+  The sync state and the synced copy kept describing the old shared file, so the
+  first sync with the new one could remove local fields that the new file simply
+  lacked, or refuse to sync with a new file that was empty. That first sync now
+  starts afresh and warns: nothing is removed or deleted in either file, and a
+  field that differs between the local and the new shared file is reported as a
+  conflict.
+- **A local overrides file can be emptied by sync.** When the shared file no
+  longer held any of the local file's entries, writing the empty local file failed
+  and every run warned "Could not bring ... shared change(s)". The entries are now
+  removed.
 - **Intune lookups no longer time out while Intune is slow.** Each lookup asked
   Intune for every app whose name *contains* the recipe's name (and, when none
   did, for the whole app list in one request). Intune answers both by reading its

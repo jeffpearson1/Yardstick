@@ -5122,7 +5122,7 @@ function Write-YardstickFileSafely {
     #>
     param(
         [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][byte[]]$Content,
+        [Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Content,
         [AllowEmptyString()][string]$ExpectedHash,
         [switch]$Backup
     )
@@ -5175,9 +5175,26 @@ function Sync-YardstickSharedRecipeOverrides {
         changes, the local value keeps applying on this machine, and the conflict
         is reported on every sync until the two agree.
 
-    Removing a field or entry locally never removes it from the share; edit the
-    shared file to do that. Only entries the local file already has are updated
-    from the share - the rest of the shared file applies through the cached copy.
+    Removing a field or entry locally removes it from the share only with
+    PushDeletions; otherwise edit the shared file to do that. Only entries the
+    local file already has are updated from the share - the rest of the shared
+    file applies through the cached copy.
+
+    With PushDeletions, a field the local file held at the last sync and no longer
+    holds is removed from the shared file, as long as the share still holds the
+    value last synced. One changed on the share since is kept there, with a
+    warning, and then applies through the cached copy. Fields the local file never
+    held - entries that only the shared file has - are never removed. A local file
+    that has gone missing or empty removes nothing, in case that was a mistake, and
+    neither do deletions that would leave the shared file empty, since other
+    computers would take that for a mistake too.
+    The state file records which fields the local file held, so the first sync
+    after upgrading from a state file without that record removes nothing.
+
+    The state file also records which shared file it describes. After the
+    SharedRecipeOverrides preference points somewhere else, the state and the
+    cached copy are ignored and the sync starts afresh, so nothing synced with
+    the old file removes or deletes anything in either file.
 
     Nothing is written unless both files parse, and each write is checked by
     reading it back. The shared file is changed under a lock file, only when no
@@ -5205,16 +5222,21 @@ function Sync-YardstickSharedRecipeOverrides {
     Where the last synced value of each field is kept. Defaults to the cache path
     with a .sync.json extension.
 
+    .PARAMETER PushDeletions
+    Remove from the shared file the fields removed from the local file since the
+    last sync (the syncOverrideDeletions preference).
+
     .OUTPUTS
-    PSCustomObject with Pushed, Pulled, Removed and Conflicts ("id: field"
-    strings), SharedEntries (the number of entries in the shared file) and
-    Warnings.
+    PSCustomObject with Pushed, Pulled, Removed, Deleted (removed from the shared
+    file because they were removed locally) and Conflicts ("id: field" strings),
+    SharedEntries (the number of entries in the shared file) and Warnings.
     #>
     param(
         [Parameter(Mandatory)][string]$LocalPath,
         [Parameter(Mandatory)][string]$SharedPath,
         [Parameter(Mandatory)][string]$CachePath,
-        [string]$StatePath
+        [string]$StatePath,
+        [switch]$PushDeletions
     )
 
     if (-not $StatePath) { $StatePath = [IO.Path]::ChangeExtension($CachePath, '.sync.json') }
@@ -5243,21 +5265,44 @@ function Sync-YardstickSharedRecipeOverrides {
     # or one from before two-way sync) the cached shared copy is the best guess.
     $base = @{}
     $haveState = $false
+    # The fields the local file held after the last sync, so that one missing now
+    # is known to have been deleted here rather than never held. Older state files
+    # lack it, and then no deletion is pushed until a sync has recorded it.
+    $lastLocal = @{}
+    $haveLocalState = $false
+    # The state and the cache describe the share last synced. After switching to
+    # another one they mean nothing there, so the sync starts afresh.
+    $switched = $false
     if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
         try {
             $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json -AsHashtable
+            $lastShared = [string]$state.shared
+            if ($lastShared -and [IO.Path]::GetExtension($lastShared) -notin '.yaml', '.yml' -and -not (Test-Path -LiteralPath $lastShared -PathType Leaf)) {
+                $lastShared = Join-Path $lastShared 'recipeOverrides.yaml'
+            }
+            if ($lastShared -and [IO.Path]::GetFullPath($lastShared) -ne [IO.Path]::GetFullPath($SharedPath)) {
+                $switched = $true
+                $warnings.Add("The shared overrides file has changed from '$lastShared' to '$SharedPath' since the last sync, so this sync starts afresh: nothing is deleted from either file, and a field that differs between them is reported as a conflict.")
+                $state = @{}
+            }
             foreach ($id in $state.fields.Keys) {
                 $fields = @{}
                 foreach ($field in $state.fields[$id].Keys) { $fields[$field] = [string]$state.fields[$id][$field] }
                 $base[$id] = $fields
             }
-            $haveState = $true
+            $haveState = -not $switched
+            if ($state.ContainsKey('local') -and $state.local -is [System.Collections.IDictionary]) {
+                foreach ($id in $state.local.Keys) { $lastLocal[$id] = [string[]]@($state.local[$id]) }
+                $haveLocalState = $true
+            }
         } catch {
             $base = @{}
+            $lastLocal = @{}
+            $haveLocalState = $false
             $warnings.Add("The sync state '$StatePath' was unreadable and has been rebuilt: $($_.Exception.Message)")
         }
     }
-    if (-not $haveState -and (Test-Path -LiteralPath $CachePath -PathType Leaf)) {
+    if (-not $haveState -and -not $switched -and (Test-Path -LiteralPath $CachePath -PathType Leaf)) {
         try {
             $cached = Read-YardstickOverrideFile -Path $CachePath
             foreach ($id in $cached.Entries.Keys) {
@@ -5359,6 +5404,58 @@ function Sync-YardstickSharedRecipeOverrides {
             if ($null -eq $localChanges[$id]) { $newLocal.Remove($id) }
         }
 
+        # Fields deleted here since the last sync: removed from the share too when
+        # asked, as long as the share still holds the value last synced.
+        $deleted = [System.Collections.Generic.List[string]]::new()
+        $deletedFields = @{}
+        if ($PushDeletions -and $haveLocalState) {
+            $lastLocalCount = @($lastLocal.Keys | Where-Object { $lastLocal[$_].Count -gt 0 }).Count
+            if ($local.Entries.Count -eq 0 -and $lastLocalCount -gt 0) {
+                $what = if ($local.Exists) { 'is now empty' } else { 'no longer exists' }
+                $warnings.Add("The local overrides file '$LocalPath' $what, although it held $lastLocalCount entries when last synced, so nothing was deleted from the shared file in case that was a mistake.")
+            } else {
+                $candidates = [System.Collections.Generic.List[object]]::new()
+                foreach ($id in @($lastLocal.Keys)) {
+                    foreach ($field in $lastLocal[$id]) {
+                        if ($local.Entries.Contains($id) -and $local.Entries[$id].Contains($field)) { continue }
+                        if (-not $newShared.Contains($id) -or -not $newShared[$id].Contains($field)) { continue }
+                        $label = "${id}: $field"
+                        $sharedValue = ConvertTo-YardstickCanonicalJson $newShared[$id][$field]
+                        $baseValue = if ($base[$id] -and $base[$id].ContainsKey($field)) { $base[$id][$field] } else { $null }
+                        if ($sharedValue -cne $baseValue) {
+                            $warnings.Add("Recipe override $label was deleted here but has changed in '$SharedPath' since the last sync, so it was kept there and the shared value applies. Delete it from the shared file to remove it for everyone.")
+                            continue
+                        }
+                        $candidates.Add([PSCustomObject]@{ Id = @($newShared.Keys | Where-Object { $_ -eq $id })[0]; LocalId = $id; Field = $field; Label = $label })
+                    }
+                }
+                # Other computers take a shared file that has gone empty for a
+                # mistake and stop syncing, so deletions never empty it.
+                $emptied = @($newShared.Keys | Where-Object {
+                    $sharedId = $_
+                    $gone = @($candidates | Where-Object { $_.Id -eq $sharedId } | ForEach-Object Field)
+                    @($newShared[$sharedId].Keys | Where-Object { $_ -cnotin $gone }).Count -gt 0
+                }).Count -eq 0
+                if ($candidates.Count -gt 0 -and $emptied) {
+                    $warnings.Add("Deleting $(@($candidates.Label) -join ', ') would leave '$SharedPath' empty, which other computers would take for a mistake, so it was kept there and the shared values apply. Edit the shared file to empty it.")
+                    $candidates.Clear()
+                }
+                foreach ($candidate in $candidates) {
+                    $sharedId = $candidate.Id
+                    $newShared[$sharedId].Remove($candidate.Field)
+                    if ($newShared[$sharedId].Count -gt 0) {
+                        $sharedChanges[$sharedId] = $newShared[$sharedId]
+                    } else {
+                        $newShared.Remove($sharedId)
+                        $sharedChanges[$sharedId] = $null
+                    }
+                    $deleted.Add($candidate.Label)
+                    if (-not $deletedFields.ContainsKey($candidate.LocalId)) { $deletedFields[$candidate.LocalId] = [System.Collections.Generic.List[string]]::new() }
+                    $deletedFields[$candidate.LocalId].Add($candidate.Field)
+                }
+            }
+        }
+
         $finalShared = $shared
         if ($sharedChanges.Count -gt 0) {
             try {
@@ -5366,16 +5463,21 @@ function Sync-YardstickSharedRecipeOverrides {
                 $bytes = Update-YardstickOverrideText -Document $shared -Changes $sharedChanges -Expected $newShared
                 Write-YardstickFileSafely -Path $SharedPath -Content $bytes -ExpectedHash $(if ($shared.Exists) { $shared.Hash } else { '' }) -Backup
                 $finalShared = ConvertFrom-YardstickOverrideBytes -Bytes $bytes
+                $deletedFields = @{}
             } catch {
-                $warnings.Add("Could not write $($pushed.Count) local change(s) to '$SharedPath' ($($pushed -join ', ')): $($_.Exception.Message)")
+                $what = @(@($pushed) + @($deleted))
+                $warnings.Add("Could not write $($what.Count) local change(s) to '$SharedPath' ($($what -join ', ')): $($_.Exception.Message)")
                 $pushed.Clear()
+                $deleted.Clear()
             }
         }
 
+        $finalLocal = $local.Entries
         if ($localChanges.Count -gt 0) {
             try {
                 $bytes = Update-YardstickOverrideText -Document $local -Changes $localChanges -Expected $newLocal
                 Write-YardstickFileSafely -Path $LocalPath -Content $bytes -ExpectedHash $local.Hash
+                $finalLocal = $newLocal
             } catch {
                 $warnings.Add("Could not bring $($pulled.Count + $removed.Count) shared change(s) into '$LocalPath' ($(@($pulled) + @($removed) -join ', ')): $($_.Exception.Message)")
                 # The local file still holds the old values, so remember them as the
@@ -5412,7 +5514,14 @@ function Sync-YardstickSharedRecipeOverrides {
             }
             if ($newBase[$id].Count -eq 0) { $newBase.Remove($id) }
         }
-        $stateJson = [ordered]@{ version = 1; shared = $SharedPath; fields = $newBase } | ConvertTo-Json -Depth 8
+        # And the fields the local file now holds, plus any deletion that could not
+        # be written to the share, so the next sync tries it again.
+        $localFields = [ordered]@{}
+        foreach ($id in $finalLocal.Keys) { $localFields[$id] = [string[]]@($finalLocal[$id].Keys) }
+        foreach ($id in $deletedFields.Keys) {
+            $localFields[$id] = [string[]]@(@($localFields[$id]) + @($deletedFields[$id]) | Where-Object { $_ } | Select-Object -Unique)
+        }
+        $stateJson = [ordered]@{ version = 2; shared = $SharedPath; fields = $newBase; local = $localFields } | ConvertTo-Json -Depth 8
         Write-YardstickFileSafely -Path $StatePath -Content ([Text.Encoding]::UTF8.GetBytes($stateJson))
     } finally {
         if ($lock) { $lock.Dispose() }
@@ -5426,6 +5535,7 @@ function Sync-YardstickSharedRecipeOverrides {
         Pushed        = [string[]]$pushed
         Pulled        = [string[]]$pulled
         Removed       = [string[]]$removed
+        Deleted       = [string[]]$deleted
         Conflicts     = [string[]]$conflicts
         SharedEntries = $finalShared.Entries.Count
         Warnings      = [string[]]$warnings
@@ -5484,9 +5594,11 @@ function Invoke-YardstickSharedContentSync {
     $sharedOverrides = [string]$Preferences.SharedRecipeOverrides
     if (-not [string]::IsNullOrWhiteSpace($sharedOverrides)) {
         try {
-            $result = Sync-YardstickSharedRecipeOverrides -LocalPath $LocalOverridesPath -SharedPath $sharedOverrides -CachePath $SharedOverridesCachePath
+            $result = Sync-YardstickSharedRecipeOverrides -LocalPath $LocalOverridesPath -SharedPath $sharedOverrides -CachePath $SharedOverridesCachePath `
+                -PushDeletions:($Preferences.syncOverrideDeletions -eq $true)
             $summary = "Synced recipe overrides with ${sharedOverrides}: $($result.SharedEntries) shared entr$(if ($result.SharedEntries -eq 1) { 'y' } else { 'ies' })"
             if ($result.Pushed.Count) { $summary += "; sent $($result.Pushed -join ', ')" }
+            if ($result.Deleted.Count) { $summary += "; deleted from the share (deleted here) $($result.Deleted -join ', ')" }
             if ($result.Pulled.Count) { $summary += "; updated locally $($result.Pulled -join ', ')" }
             if ($result.Removed.Count) { $summary += "; removed locally (removed from the share) $($result.Removed -join ', ')" }
             & $say 'Info' "$summary."

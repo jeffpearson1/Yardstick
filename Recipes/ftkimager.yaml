@@ -7,7 +7,11 @@ urlRedirects: false
 preDownloadScript: |
   using module .\Modules\VersionPro.psm1
   $libraryUrl = 'https://www.exterro.com/ftk-downloads'
-  $library = Invoke-WebRequest -Uri $libraryUrl -UseBasicParsing -ErrorAction Stop
+  # Exterro sits behind Cloudflare, which answers the default PowerShell user agent (and a bare
+  # browser user agent without matching browser headers) with a 403 "Just a moment..." challenge.
+  # A plain, honest client name is served normally.
+  $userAgent = 'Yardstick'
+  $library = Invoke-WebRequest -Uri $libraryUrl -UserAgent $userAgent -UseBasicParsing -ErrorAction Stop
 
   # Release pages look like /ftk-downloads/ftk-imager-8-3. Exclude the paid "Pro" builds and
   # the "Imager Lite" how-to article.
@@ -32,7 +36,7 @@ preDownloadScript: |
   $best = $ranked | Sort-Object Rank -Descending | Select-Object -First 1
   if (-not $best) { throw 'Could not parse a version out of any FTK Imager release page slug.' }
 
-  $releasePage = Invoke-WebRequest -Uri ("https://www.exterro.com" + $best.Slug) -UseBasicParsing -ErrorAction Stop
+  $releasePage = Invoke-WebRequest -Uri ("https://www.exterro.com" + $best.Slug) -UserAgent $userAgent -UseBasicParsing -ErrorAction Stop
   $zipUrl = [regex]::Matches($releasePage.Content, 'https://d1kpmuwb7gvu1i\.cloudfront\.net[^"''\s<>]+\.zip') |
     ForEach-Object { $_.Value } |
     Where-Object { $_ -match '(?i)imager' } |
@@ -56,8 +60,8 @@ powerShellInstallScript: |
   $extractDir = Join-Path $PWD '_ftkimager_extract'
   Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
-  # Expand-Archive can resolve to the PowerShell 7 module and fail under Windows PowerShell 5.1,
-  # so use the .NET API directly.
+  # Extract with .NET directly: Expand-Archive in Windows PowerShell 5.1 can bind to the PowerShell 7
+  # Archive module via an inherited PSModulePath and fail with "Cannot find an overload for ExtractToDirectory".
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $extractDir)
 
@@ -80,31 +84,6 @@ powerShellInstallScript: |
   }
 
   Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
-
-  # Ensure an all-users Start Menu shortcut exists even if the MSI did not create one.
-  $exe = @(
-      "$env:ProgramFiles\AccessData\FTK Imager\FTK Imager.exe",
-      "${env:ProgramFiles(x86)}\AccessData\FTK Imager\FTK Imager.exe",
-      "$env:ProgramFiles\Exterro\FTK Imager\FTK Imager.exe",
-      "${env:ProgramFiles(x86)}\Exterro\FTK Imager\FTK Imager.exe"
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-  if (-not $exe) {
-    $exe = Get-ChildItem -Path "$env:ProgramFiles", "${env:ProgramFiles(x86)}" -Filter 'FTK Imager.exe' -Recurse -Depth 3 -File -ErrorAction SilentlyContinue |
-      Select-Object -First 1 -ExpandProperty FullName
-  }
-  if ($exe) {
-    $programs = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
-    $existing = Get-ChildItem -Path $programs -Filter '*FTK Imager*.lnk' -Recurse -File -ErrorAction SilentlyContinue |
-      Select-Object -First 1
-    if (-not $existing) {
-      $shell = New-Object -ComObject WScript.Shell
-      $link = $shell.CreateShortcut((Join-Path $programs 'FTK Imager.lnk'))
-      $link.TargetPath = $exe
-      $link.WorkingDirectory = Split-Path -Parent $exe
-      $link.Description = 'FTK Imager'
-      $link.Save()
-    }
-  }
 powerShellUninstallScript: |
   $app = Get-ItemProperty -Path @(
       'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -113,7 +92,7 @@ powerShellUninstallScript: |
     Where-Object { $_.DisplayName -match '(?i)FTK Imager' -and ($_.QuietUninstallString -or $_.UninstallString) } |
     Select-Object -First 1
 
-  if (-not $app) { Write-Output 'FTK Imager is not installed.'; exit 0 }
+  if (-not $app) { throw 'Could not find the FTK Imager uninstall entry in the registry.' }
 
   $command = if ($app.QuietUninstallString) { [string]$app.QuietUninstallString } else { [string]$app.UninstallString }
   if ($command -match '\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}') {
@@ -129,8 +108,6 @@ powerShellUninstallScript: |
   if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
     throw "FTK Imager uninstaller exited with $($process.ExitCode)."
   }
-
-  Remove-Item -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\FTK Imager.lnk') -Force -ErrorAction SilentlyContinue
 
   # The CodeMeter runtime is installed as a shared InstallShield prerequisite and is
   # deliberately left in place: other forensic tooling depends on it.

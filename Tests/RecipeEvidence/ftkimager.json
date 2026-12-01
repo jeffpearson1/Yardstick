@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "recipeId": "ftkimager",
   "recipePath": "Recipes/ftkimager.yaml",
-  "recipeSha256": "6685aa89989ef70dd8f134cdaa4d4367129fcff143e190524e7f8c1f5f127e06",
+  "recipeSha256": "ce30091007804e61705a62bbb594625c294c445e0a0573133ca61d674458a914",
   "validated": true,
   "verdict": "ValidatedWithWarnings",
   "reason": "",
-  "testedAt": "2026-11-30T22:26:42Z",
-  "studioVersion": "0.13.1",
+  "testedAt": "2026-12-01T18:00:55Z",
+  "studioVersion": "0.14.0",
   "installExperience": "system",
   "installer": {
     "fileName": "FTKImager-8.3.1.6.zip",
@@ -53,8 +53,8 @@
     },
     {
       "name": "Residue",
-      "status": "Pass",
-      "detail": "0 ARP entries and 0 directories remain"
+      "status": "Warn",
+      "detail": "1 ARP entries and 2 directories remain"
     }
   ]
 }

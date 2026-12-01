@@ -289,7 +289,8 @@ if ($prefs.syncSharedContent -eq $true) {
     if ([string]::IsNullOrWhiteSpace([string]$prefs.SharedRecipeOverrides)) {
         Add-Check 'Shared sync' OK 'Shared sync is on for icons only (SharedRecipeOverrides is not set).'
     } elseif ($sharedCache) {
-        Add-Check 'Shared sync' OK "Shared sync is on. Overrides from $($prefs.SharedRecipeOverrides) were last synced $($sharedCache.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))."
+        $deletions = if ($prefs.syncOverrideDeletions -eq $true) { 'Overrides deleted here are deleted from the share too.' } else { 'Overrides deleted here stay on the share (optional: syncOverrideDeletions).' }
+        Add-Check 'Shared sync' OK "Shared sync is on. Overrides from $($prefs.SharedRecipeOverrides) were last synced $($sharedCache.LastWriteTime.ToString('yyyy-MM-dd HH:mm')). $deletions"
     } else {
         Add-Check 'Shared sync' Warn "Shared sync is on, but overrides from $($prefs.SharedRecipeOverrides) have not been synced yet. The next run, or recipe harness script, syncs them."
     }
