@@ -801,11 +801,14 @@ Every run syncs before it reads any recipe, and so do the recipe harness scripts
   - a field your local file held at the last sync and no longer holds is deleted from the shared file, and an entry left with no fields is deleted whole;
   - if someone changed that field on the share since the last sync, it is kept there and the run warns; the shared value then applies on this machine;
   - entries that only the shared file has were never in your local file, so they are never deleted;
-  - if your local file has gone missing or empty, nothing is deleted and the run warns, in case that was a mistake.
+  - if your local file has gone missing or empty, nothing is deleted and the run warns, in case that was a mistake;
+  - deletions that would leave the shared file with no entries are not written, and the run warns: other machines would take an empty shared file for a mistake and stop syncing. Edit the shared file to empty it.
 
   The first sync after upgrading only records which fields your local file holds; deletions are written through from the sync after that.
 
   Entries that only the shared file has are not copied into your local file; they apply through the synced copy, `Local\recipeOverrides.shared.yaml`.
+
+  After `SharedRecipeOverrides` is pointed at a different file, the first sync with it starts afresh and warns: nothing synced with the old file is removed from or deleted in either file, and a field that differs between your local file and the new shared file is reported as a conflict.
 
 `Local\recipeOverrides.yaml` is layered on top of the synced copy, field by field: where both set a field for the same recipe, the local value wins, and the shared file's other fields still apply.
 

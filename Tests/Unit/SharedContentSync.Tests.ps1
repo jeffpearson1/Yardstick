@@ -251,6 +251,19 @@ Describe "Sync-YardstickSharedRecipeOverrides" {
         $local['zoom'].Keys | Should -Be @('scopeTags')
     }
 
+    It "Removes locally the last entry when it was removed from the shared file" {
+        Set-TestFile $script:share 'zoom:', '  scopeTags:', "    - 'A'", 'keep:', '  notes: kept'
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'"
+        Invoke-Sync | Out-Null
+        Set-TestFile $script:share 'keep:', '  notes: kept'
+
+        $result = Invoke-Sync
+        $result.Removed | Should -Be @('zoom: scopeTags')
+        $result.Warnings | Should -BeNullOrEmpty
+        (Get-Entries $script:local).Count | Should -Be 0
+        (Invoke-Sync).Warnings | Should -BeNullOrEmpty
+    }
+
     It "Never removes an entry from the shared file because it was removed locally" {
         Set-TestFile $script:share 'zoom:', '  scopeTags:', "    - 'A'"
         Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'"
@@ -340,6 +353,73 @@ Describe "Sync-YardstickSharedRecipeOverrides" {
         (Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions).Deleted |
             Should -Be @('jasp: notes')
         (Get-Entries $script:share).Keys | Should -Be @('zoom')
+    }
+
+    It "With PushDeletions, never deletes the last entries from the shared file" {
+        # Two computers each deleting a different entry would otherwise empty the
+        # share, and every other computer would then stop syncing.
+        Set-TestFile $script:share 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  notes: x'
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  notes: x'
+        Invoke-Sync | Out-Null
+        Set-TestFile $script:share 'jasp:', '  notes: x'
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'"
+
+        $result = Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions
+        $result.Removed | Should -Be @('zoom: scopeTags')
+        $result.Deleted | Should -BeNullOrEmpty
+        $result.Warnings | Should -HaveCount 1
+        $result.Warnings | Should -BeLike "*jasp: notes would leave*empty*"
+        (Get-Entries $script:share)['jasp'].notes | Should -Be 'x'
+        (Get-Entries $script:cache)['jasp'].notes | Should -Be 'x'
+        (Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $script:share -CachePath $script:cache -PushDeletions).Warnings |
+            Should -BeNullOrEmpty -Because 'the refusal is reported once, then the shared value simply applies'
+    }
+
+    It "Starts afresh after switching to another shared file" {
+        Set-TestFile $script:share 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  notes: x'
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'", 'jasp:', '  notes: x'
+        Invoke-Sync | Out-Null
+        $other = Join-Path (New-TestFolder 'other') 'recipeOverrides.yaml'
+        Set-TestFile $other 'zoom:', '  scopeTags:', "    - 'B'", 'keep:', '  notes: other'
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'"
+
+        $result = Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $other -CachePath $script:cache -PushDeletions
+        $result.Warnings | Should -HaveCount 1
+        $result.Warnings | Should -BeLike "*changed from '$script:share' to '$other'*starts afresh*"
+        $result.Deleted + $result.Removed + $result.Pulled + $result.Pushed | Should -BeNullOrEmpty
+        $result.Conflicts | Should -Be @('zoom: scopeTags')
+        (Get-Entries $script:local)['zoom'].scopeTags | Should -Be @('A')
+        (Get-Entries $other)['zoom'].scopeTags | Should -Be @('B')
+        (Get-FileHash $script:cache).Hash | Should -Be (Get-FileHash $other).Hash
+
+        $again = Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $other -CachePath $script:cache -PushDeletions
+        $again.Warnings | Should -BeNullOrEmpty
+        $again.Conflicts | Should -Be @('zoom: scopeTags')
+    }
+
+    It "Starts afresh with an empty shared file after switching to it" {
+        Set-TestFile $script:share 'zoom:', '  scopeTags:', "    - 'A'"
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'"
+        Invoke-Sync | Out-Null
+        $other = Join-Path (New-TestFolder 'other') 'recipeOverrides.yaml'
+
+        $result = Sync-YardstickSharedRecipeOverrides -LocalPath $script:local -SharedPath $other -CachePath $script:cache
+        $result.Pushed | Should -Be @('zoom: scopeTags')
+        (Get-Entries $other)['zoom'].scopeTags | Should -Be @('A')
+    }
+
+    It "Takes a state that recorded the shared folder as the same shared file" {
+        # Before a folder was resolved to its recipeOverrides.yaml, the state
+        # recorded the folder.
+        Set-TestFile $script:share 'zoom:', '  scopeTags:', "    - 'A'"
+        Set-TestFile $script:local 'zoom:', '  scopeTags:', "    - 'A'"
+        Invoke-Sync | Out-Null
+        $statePath = [IO.Path]::ChangeExtension($script:cache, '.sync.json')
+        $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
+        $state.shared = $script:shareFolder
+        $state | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $statePath
+
+        (Invoke-Sync).Warnings | Should -BeNullOrEmpty
     }
 
     It "Reports a field changed on both sides until they agree, changing neither" {
