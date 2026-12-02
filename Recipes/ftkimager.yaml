@@ -84,6 +84,33 @@ powerShellInstallScript: |
   }
 
   Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+
+  # Remove Bonjour, whose service triggers an LSA popup when FTK Imager starts.
+  try {
+    Get-Package -Name 'Bonjour*' -ErrorAction SilentlyContinue | Uninstall-Package -Force -ErrorAction Stop | Out-Null
+  } catch {
+    Write-Warning "Could not remove Bonjour: $_"
+  }
+
+  # FTK Imager's manifest demands elevation. Repoint the shortcuts so it starts as the standard user
+  # (RunAsInvoker) instead of prompting for or inheriting admin rights.
+  $exe = Get-ChildItem -LiteralPath 'C:\Program Files\AccessData\FTK Imager', 'C:\Program Files (x86)\AccessData\FTK Imager' `
+    -Filter 'FTK Imager.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+  if ($exe) {
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($dir in 'C:\Users\Public\Desktop', (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs')) {
+      Get-ChildItem -LiteralPath $dir -Recurse -Filter '*FTK*Imager*.lnk' -ErrorAction SilentlyContinue | ForEach-Object {
+        $shortcut = $shell.CreateShortcut($_.FullName)
+        $shortcut.TargetPath = $env:ComSpec
+        $shortcut.Arguments = "/c set __COMPAT_LAYER=RunAsInvoker&& start `"`" `"$exe`""
+        $shortcut.WindowStyle = 7
+        $shortcut.IconLocation = "$exe,0"
+        $shortcut.Save()
+      }
+    }
+  } else {
+    Write-Warning 'FTK Imager.exe not found; shortcuts were left unchanged.'
+  }
 powerShellUninstallScript: |
   $app = Get-ItemProperty -Path @(
       'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',

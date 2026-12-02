@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "recipeId": "ftkimager",
   "recipePath": "Recipes/ftkimager.yaml",
-  "recipeSha256": "ce30091007804e61705a62bbb594625c294c445e0a0573133ca61d674458a914",
+  "recipeSha256": "61fd087410a3b518bcbe21c1386b01c4b4d08589ebc820e2e880be2a8942eeaf",
   "validated": true,
   "verdict": "ValidatedWithWarnings",
   "reason": "",
-  "testedAt": "2026-12-01T18:00:55Z",
+  "testedAt": "2026-12-02T19:49:39Z",
   "studioVersion": "0.14.0",
   "installExperience": "system",
   "installer": {
@@ -53,8 +53,8 @@
     },
     {
       "name": "Residue",
-      "status": "Warn",
-      "detail": "1 ARP entries and 2 directories remain"
+      "status": "Pass",
+      "detail": "0 ARP entries and 0 directories remain"
     }
   ]
 }
