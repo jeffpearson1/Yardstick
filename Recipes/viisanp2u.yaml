@@ -1,0 +1,219 @@
+# VIISAN P2U document camera: the P2U is a USB (UVC) visualizer, and VIISAN lists no separate P2U
+# driver. The Windows PC software for VIISAN document cameras is "VIISAN VisualCam" (the vendor's
+# manual: Windows 10/11, "ONLY works with specific document camera models"), so that is what this
+# recipe packages. ViiShow (for interactive flat panels) is deliberately not included.
+#
+# Source: https://www.viisan.com/en/download/type4.html ("Driver & Software" > VisualCam for Windows),
+# a .exe inside a .zip on the vendor's OSS bucket. The page is scraped so the current link is used.
+#
+# Installer: InstallShield 16 InstallScript setup (data1.cab/data1.hdr, no MSI). There is NO silent
+# switch that works without a response file, so the install script writes one (/s /f1). The dialog
+# sequence is not documented and the compiled script (setup.inx) is obfuscated. A first four-dialog
+# guess failed live with ResultCode -3, so the script now answers a broad set of standard dialogs and
+# self-extends from /debuglog. If it still fails, the error carries the debug-log tail; the clean fix is
+# a response file recorded with setup.exe /r on a test machine.
+# On a real device (2026-12-01/02) the install failed with exit 1 (0x80070001) and the SYSTEM temp
+# folder held only setup.iss. Root cause, from the device log: the install script launched
+# "...VIISANVisualCam-7.5.9.0.zip" ("cannot find the file specified"). The runner expands the filename
+# placeholder right after preDownloadScript, while $fileName is still the zip, so the rename to .exe in
+# postDownloadScript never reached the install script; the test harness expands only once, at the
+# end, which is why it passed. The install script therefore finds the packaged .exe itself.
+# Prerequisites (VC++ 2010/2015, .NET 4.5) are bundled in the setup and handled by it.
+url: https://www.viisan.com/en/download/type4.html
+urlRedirects: false
+preDownloadScript: |
+  $page = Invoke-WebRequest -Uri 'https://www.viisan.com/en/download/type4.html' -UseBasicParsing -ErrorAction Stop
+  $link = [regex]::Matches($page.Content, 'href="([^"]*VisualCam[^"]*\.exe\.zip)"', 'IgnoreCase') |
+    ForEach-Object { $_.Groups[1].Value } | Select-Object -First 1
+  if (-not $link) { throw 'Could not find the VisualCam for Windows (.exe.zip) link on the VIISAN download page.' }
+  if ($link -match '^//') { $link = "https:$link" }
+  $url = $link -replace ' ', '%20'
+  $decoded = [System.Uri]::UnescapeDataString($link)
+  if ($decoded -match 'VisualCam_V(\d+(?:\.\d+){1,3})') {
+    $version = $Matches[1]
+  } else {
+    throw "Could not parse the VisualCam version from '$decoded'."
+  }
+  $fileName = "VIISANVisualCam-$version.zip"
+postDownloadScript: |
+  # The download is a zip holding the signed InstallShield EXE (plus a __MACOSX resource-fork stub).
+  $zipPath = Join-Path $PWD $fileName
+  $unpackDir = Join-Path $PWD '_vcam_unpack'
+  Remove-Item -LiteralPath $unpackDir -Recurse -Force -ErrorAction SilentlyContinue
+  Expand-Archive -LiteralPath $zipPath -DestinationPath $unpackDir -Force
+  $setupExe = Get-ChildItem -LiteralPath $unpackDir -Filter '*.exe' -File -Recurse |
+    Where-Object { $_.FullName -notmatch '__MACOSX' -and $_.Name -match '(?i)VisualCam' } |
+    Sort-Object Length -Descending | Select-Object -First 1
+  if (-not $setupExe) { throw 'No VisualCam setup EXE found inside the downloaded zip.' }
+  $sig = Get-AuthenticodeSignature -LiteralPath $setupExe.FullName
+  if ($sig.Status -ne 'Valid') { throw "VisualCam setup signature is $($sig.Status), expected Valid." }
+  $finalName = "VIISANVisualCam-$version.exe"
+  Move-Item -LiteralPath $setupExe.FullName -Destination (Join-Path $PWD $finalName) -Force
+  Remove-Item -LiteralPath $unpackDir -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $zipPath -Force
+  $fileName = $finalName
+fileType: exe
+powerShellInstallScript: |
+  # InstallScript (not MSI) setup: silent mode needs a response file, and the engine returns
+  # ResultCode -3 ("required data not found") when a dialog it shows has no section in it.
+  # The 2026-11-30 live run failed exactly that way with a four-dialog guess, so this answers a
+  # broad set of the standard InstallScript dialogs, runs with /debuglog, and, if the engine still
+  # reports -3, adds every dialog ID the debug log names that is missing and retries.
+  # {240883BF-...} is the ProductGUID from the setup's setup.ini.
+  $guid = '{240883BF-9AB6-4FAF-8439-38ABA3EE56A6}'
+  $work = Join-Path $env:TEMP 'viisan-visualcam'
+  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Path $work -Force | Out-Null
+  $iss = Join-Path $work 'setup.iss'
+  $log = Join-Path $work 'setup.log'
+  $dbg = Join-Path $work 'setup-debug.log'
+  $dialogs = [System.Collections.Generic.List[string]]@(
+    'SdWelcome-0', 'SdLicense2Rtf-0', 'SdLicense2-0', 'SdLicense-0', 'SdCustomerInformation-0',
+    'SdSetupType-0', 'SdSetupType2-0', 'SdAskDestPath-0', 'SdAskDestPath2-0', 'SdSelectFolder-0',
+    'SdStartCopy-0', 'SdStartCopy2-0', 'SdFinishReboot-0', 'SdFinish-0')
+
+  function Write-ResponseFile {
+    $lines = @('[InstallShield Silent]', 'Version=v7.00', 'File=Response File',
+      '[File Transfer]', 'OverwrittenReadOnly=NoToAll', "[$guid-DlgOrder]")
+    for ($n = 0; $n -lt $dialogs.Count; $n++) { $lines += "Dlg$n=$guid-$($dialogs[$n])" }
+    $lines += "Count=$($dialogs.Count)"
+    foreach ($id in $dialogs) {
+      $lines += "[$guid-$id]"
+      switch -Regex ($id) {
+        '^SdFinishReboot' { $lines += 'Result=1', 'BootOption=0' }
+        '^SdFinish'       { $lines += 'Result=1', 'bOpt1=0', 'bOpt2=0' }
+        '^SdAskDestPath'  { $lines += 'szDir=C:\Program Files (x86)\VIISAN VisualCam', 'Result=1' }
+        '^SdSelectFolder' { $lines += 'szFolder=VIISAN VisualCam', 'Result=1' }
+        '^SdCustomerInformation' { $lines += 'szName=User', 'szCompany=Organization', 'Result=1' }
+        '^SdSetupType'    { $lines += 'Result=301', 'szDir=C:\Program Files (x86)\VIISAN VisualCam' }
+        default           { $lines += 'Result=1' }
+      }
+    }
+    Set-Content -LiteralPath $iss -Value $lines -Encoding ASCII
+  }
+
+  # Do not use the filename placeholder here. The runner expands it right after preDownloadScript,
+  # when $fileName is still the downloaded .zip; postDownloadScript only renames the payload to the
+  # .exe afterwards, so a placeholder would point at a zip that is not in the package (the 2026-12-02
+  # device run failed with "cannot find the file specified"). Find the packaged EXE instead.
+  $setupFile = Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'VIISANVisualCam-*.exe' -File -ErrorAction SilentlyContinue |
+    Sort-Object Length -Descending | Select-Object -First 1
+  if (-not $setupFile) {
+    throw "VisualCam setup EXE not found in $PSScriptRoot."
+  }
+  $setup = $setupFile.FullName
+  $result = $null
+  $process = $null
+  for ($attempt = 1; $attempt -le 3; $attempt++) {
+    Write-ResponseFile
+    Remove-Item -LiteralPath $log, $dbg -Force -ErrorAction SilentlyContinue
+    $process = Start-Process -FilePath $setup -ArgumentList '/s', "/f1`"$iss`"", "/f2`"$log`"", "/debuglog`"$dbg`"" -Wait -PassThru
+    $result = $null
+    if (Test-Path -LiteralPath $log) {
+      $line = Select-String -LiteralPath $log -Pattern '^ResultCode=(-?\d+)' | Select-Object -First 1
+      if ($line) { $result = [int]$line.Matches[0].Groups[1].Value }
+    }
+    if ($result -ne -3 -or -not (Test-Path -LiteralPath $dbg)) { break }
+    # -3: add any dialog ID the engine named that the response file does not yet answer.
+    $added = $false
+    foreach ($m in [regex]::Matches((Get-Content -LiteralPath $dbg -Raw), '\{[0-9A-Fa-f-]{36}\}-([A-Za-z][A-Za-z0-9]*-\d+)')) {
+      $id = $m.Groups[1].Value
+      if (-not $dialogs.Contains($id)) { $dialogs.Add($id); $added = $true }
+    }
+    if (-not $added) { break }
+  }
+
+  # Give the engine a moment to finish registering its ARP entry before judging the outcome.
+  $present = $false
+  for ($i = 0; $i -lt 24 -and -not $present; $i++) {
+    $present = [bool](Get-ItemProperty -Path @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+      ) -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '(?i)^VIISAN VisualCam' })
+    if (-not $present) { Start-Sleep -Seconds 5 }
+  }
+  if ($process.ExitCode -notin 0, 3010 -or ($null -ne $result -and $result -ne 0) -or -not $present) {
+    $tail = if (Test-Path -LiteralPath $log) { (Get-Content -LiteralPath $log -Tail 15) -join ' | ' } else { 'no log written' }
+    $debugTail = if (Test-Path -LiteralPath $dbg) {
+      ((Get-Content -LiteralPath $dbg -Tail 40) -join ' | ')
+    } else { 'no debug log written' }
+    throw "VisualCam setup failed (exit $($process.ExitCode), ResultCode $result, registered=$present, dialogs=$($dialogs -join ',')). Log: $tail. Debug: $debugTail"
+  }
+  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+powerShellUninstallScript: |
+  $app = Get-ItemProperty -Path @(
+      'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+      'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    ) -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -match '(?i)^VIISAN VisualCam' } | Select-Object -First 1
+  if (-not $app) { Write-Output 'VIISAN VisualCam is not installed.'; exit 0 }
+
+  Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '(?i)^VIISAN ?VisualCam' } |
+    Stop-Process -Force -ErrorAction SilentlyContinue
+
+  $raw = if ($app.QuietUninstallString) { [string]$app.QuietUninstallString } else { [string]$app.UninstallString }
+  if ($raw -match '(?i)msiexec' -and $raw -match '\{[0-9A-Fa-f-]{36}\}') {
+    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/x', $Matches[0], '/qn', '/norestart' -Wait -PassThru
+  } else {
+    # InstallScript removal: "<...>\setup.exe" -runfromtemp -l0x0409 -removeonly. Silent removal also
+    # needs a response file for the maintenance dialogs.
+    $exe = if ($raw -match '^\s*"([^"]+)"') { $Matches[1] }
+      elseif ($raw -match '^\s*(.+?\.exe)(\s|$)') { $Matches[1] }
+      else { throw "Could not parse uninstall command '$raw'." }
+    $guid = '{240883BF-9AB6-4FAF-8439-38ABA3EE56A6}'
+    $work = Join-Path $env:TEMP 'viisan-visualcam-remove'
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    $iss = Join-Path $work 'uninst.iss'
+    $log = Join-Path $work 'uninst.log'
+    @(
+      '[InstallShield Silent]', 'Version=v7.00', 'File=Response File',
+      '[File Transfer]', 'OverwrittenReadOnly=NoToAll',
+      "[$guid-DlgOrder]",
+      "Dlg0=$guid-SdWelcomeMaint-0", 'Count=3',
+      "Dlg1=$guid-MessageBox-0",
+      "Dlg2=$guid-SdFinish-0",
+      "[$guid-SdWelcomeMaint-0]", 'Result=303',
+      "[$guid-MessageBox-0]", 'Result=6',
+      "[$guid-SdFinish-0]", 'Result=1', 'bOpt1=0', 'bOpt2=0'
+    ) | Set-Content -LiteralPath $iss -Encoding ASCII
+    $process = Start-Process -FilePath $exe -ArgumentList '-runfromtemp', '-l0x0409', '-removeonly', '/s', "/f1`"$iss`"", "/f2`"$log`"" -Wait -PassThru
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  if ($process.ExitCode -notin 0, 1605, 1641, 3010) { throw "VIISAN VisualCam uninstaller exited with $($process.ExitCode)." }
+  # Shared prerequisites (VC++ runtimes, .NET 4.5) installed by the setup are deliberately left in place.
+iconFile: viisanp2u.png
+id: viisanp2u
+displayName: VIISAN VisualCam (P2U Document Camera)
+publisher: VIISAN
+description: VIISAN VisualCam is the Windows software for VIISAN USB document cameras such as the P2U. It provides live preview, snapshots, video recording, scanning, split-screen comparison and an interactive whiteboard. The P2U is a UVC plug-and-play camera and VIISAN publishes no separate driver.
+detectionType: script
+detectionScript: |
+  $expectedParts = @('<version>' -split '\.')
+  $roots = @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+  )
+  foreach ($root in $roots) {
+    foreach ($entry in @(Get-ChildItem -Path $root -ErrorAction SilentlyContinue)) {
+      $props = Get-ItemProperty -Path $entry.PSPath -ErrorAction SilentlyContinue
+      if ($props.DisplayName -notmatch '(?i)^VIISAN VisualCam') { continue }
+      $foundParts = @(([string]$props.DisplayVersion -replace '\s.*$', '') -split '\.')
+      if ($foundParts.Count -lt 2) { Write-Output 'Detected'; exit 0 }
+      $count = [Math]::Min([Math]::Min($expectedParts.Count, $foundParts.Count), 4)
+      $expected = $null
+      $found = $null
+      if ([version]::TryParse((($expectedParts[0..($count - 1)]) -join '.'), [ref]$expected) -and
+          [version]::TryParse((($foundParts[0..($count - 1)]) -join '.'), [ref]$found) -and
+          $found -ge $expected) {
+        Write-Output 'Detected'
+        exit 0
+      }
+    }
+  }
+  Write-Output 'Not Detected'
+  exit 1
+architecture: x64
+installExperience: system
+restartBehavior: suppress
+minOSVersion: W10_20H2
+maximumInstallationTimeInMinutes: 60

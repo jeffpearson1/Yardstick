@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "viisanp2u",
+  "recipePath": "Recipes/viisanp2u.yaml",
+  "recipeSha256": "f77834d4a46123ef7a14478533b729503674bdb9fadbe9f825a8e920c20f16d4",
+  "validated": true,
+  "verdict": "Validated",
+  "reason": "",
+  "testedAt": "2026-12-02T22:34:52Z",
+  "studioVersion": "0.15.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "VIISANVisualCam-7.5.9.0.exe",
+    "version": "7.5.9.0",
+    "sha256": "293C7E9131A447D6EB328E863542A32AEAE48F73C400AA7EFD453EEE0210FE89",
+    "signer": "CN=\"Beijing Mysher Technology Co., Ltd.\", O=\"Beijing Mysher Technology Co., Ltd.\", S=北京市, C=CN, SERIALNUMBER=91110108678200153L, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.1=海淀区, OID.1.3.6.1.4.1.311.60.2.1.2=北京市, OID.1.3.6.1.4.1.311.60.2.1.3=CN"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "VIISANVisualCam-7.5.9.0.exe v7.5.9.0 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (script: exit=1 stdout='Not Detected')"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\install.ps1'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=0 stdout='Detected'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\uninstall.ps1'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=1 stdout='Not Detected'"
+    },
+    {
+      "name": "Residue",
+      "status": "Pass",
+      "detail": "0 ARP entries and 0 directories remain"
+    }
+  ]
+}
