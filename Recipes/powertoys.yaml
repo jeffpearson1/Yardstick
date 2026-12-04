@@ -1,0 +1,140 @@
+# Microsoft PowerToys, machine-wide (per-machine) x64 install from the official microsoft/PowerToys
+# GitHub release. The asset is a WiX Burn bundle (PowerToysSetup-<version>-x64.exe) wrapping the
+# Microsoft Edge WebView2 bootstrapper and the PowerToys MSI. Microsoft documents the standard
+# bootstrapper switches (/quiet, /norestart, /log) at
+# https://learn.microsoft.com/windows/powertoys/install, and winget's manifest uses /quiet /norestart.
+#
+# Why the bundle's own registration is used for detection and uninstall rather than the MSI's:
+#  - The inner MSI is installed with ARPSYSTEMCOMPONENT=1 (hidden), and its ProductCode changes
+#    every release, so there is no stable MSI GUID to hard-code.
+#  - The bundle writes the visible Add/Remove Programs entry "PowerToys (Preview) x64" with
+#    DisplayVersion = the four-part product version, plus QuietUninstallString. Uninstalling
+#    through the bundle also removes its own registration; msiexec /x on the MSI alone
+#    would leave a dangling bundle entry.
+#
+# Release selection: GitHub tags the weekly "Dev preview" builds as prereleases, so only
+# non-prerelease releases are considered. Tags are inconsistent (v0.102.3101 vs v0.102.2933.0),
+# so the version is read from the asset name, which is always four-part, and releases are
+# sorted by it rather than by publish date.
+#
+# Not covered: the per-user build (PowerToysUserSetup-*.exe, a different UpgradeCode). The
+# bundle itself refuses to install over a per-user copy that is visible to the installing account.
+url: https://github.com/microsoft/PowerToys
+urlRedirects: false
+preDownloadScript: |
+  $ptReleases = Invoke-YardstickGitHubApi 'https://api.github.com/repos/microsoft/PowerToys/releases?per_page=30'
+  $ptAssetPattern = '^PowerToysSetup-(?<ver>[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?)-x64\.exe$'
+  $ptCandidates = foreach ($ptRelease in $ptReleases | Where-Object { -not $_.draft -and -not $_.prerelease }) {
+    $ptMatches = @($ptRelease.assets | Where-Object { $_.name -match $ptAssetPattern })
+    if ($ptMatches.Count -eq 1 -and $ptMatches[0].name -match $ptAssetPattern) {
+      [pscustomobject]@{ Version = [version]$Matches['ver']; Asset = $ptMatches[0] }
+    }
+  }
+  $ptLatest = $ptCandidates | Sort-Object Version -Descending | Select-Object -First 1
+  if (-not $ptLatest) { throw 'No stable PowerToys release with a PowerToysSetup-<version>-x64.exe asset was found.' }
+  $version = $ptLatest.Version.ToString()
+  if ($ptLatest.Version.Revision -lt 0) { $version = "$version.0" }
+  $url = [string]$ptLatest.Asset.browser_download_url
+  $fileName = [string]$ptLatest.Asset.name
+  $ptDigest = [string]$ptLatest.Asset.digest
+postDownloadScript: |
+  $ptInstaller = Join-Path $PWD $fileName
+  if (-not (Test-Path -LiteralPath $ptInstaller)) { throw "The PowerToys installer was not found at '$ptInstaller'." }
+
+  # GitHub publishes a SHA-256 digest for each release asset.
+  if ($ptDigest -match '^sha256:(?<hash>[0-9a-fA-F]{64})$') {
+    $ptHash = (Get-FileHash -LiteralPath $ptInstaller -Algorithm SHA256).Hash
+    if ($ptHash -ne $Matches['hash']) { throw "The PowerToys installer SHA-256 $ptHash does not match GitHub's digest." }
+  } else {
+    Write-Warning 'GitHub published no SHA-256 digest for the PowerToys installer; relying on the Authenticode check.'
+  }
+
+  $ptSignature = Get-AuthenticodeSignature -LiteralPath $ptInstaller
+  if ($ptSignature.Status -ne 'Valid' -or $ptSignature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+    throw "The PowerToys installer is not validly signed by Microsoft (status $($ptSignature.Status))."
+  }
+  $ptInfo = (Get-Item -LiteralPath $ptInstaller).VersionInfo
+  if ($ptInfo.ProductName -ne 'PowerToys (Preview) x64' -or [version]$ptInfo.ProductVersion -ne [version]$version) {
+    throw "Unexpected PowerToys installer identity: '$($ptInfo.ProductName)' $($ptInfo.ProductVersion); expected 'PowerToys (Preview) x64' $version."
+  }
+powerShellInstallScript: |
+  $ErrorActionPreference = 'Stop'
+  $installer = Join-Path $PSScriptRoot '<filename>'
+  if (-not (Test-Path -LiteralPath $installer)) { throw "The PowerToys installer was not found at '$installer'." }
+
+  $log = Join-Path $env:TEMP 'PowerToys-install.log'
+  $process = Start-Process -FilePath $installer -ArgumentList '/quiet', '/norestart', '/log', "`"$log`"" -Wait -PassThru
+  switch ($process.ExitCode) {
+    0 { exit 0 }
+    { $_ -in 1641, 3010 } { exit 3010 }
+    default { throw "PowerToys setup exited with code $($process.ExitCode) (log: $log)." }
+  }
+powerShellUninstallScript: |
+  $ErrorActionPreference = 'Stop'
+
+  # Find the bundle's Add/Remove Programs entry (64-bit view, regardless of host bitness).
+  $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+  $arp = $hklm.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')
+  $entry = $null
+  foreach ($name in $arp.GetSubKeyNames()) {
+    $key = $arp.OpenSubKey($name)
+    if ($key.GetValue('DisplayName') -eq 'PowerToys (Preview) x64' -and $key.GetValue('Publisher') -eq 'Microsoft Corporation') {
+      $entry = $key
+      break
+    }
+  }
+  if (-not $entry) { Write-Output 'PowerToys is not installed; nothing to remove.'; exit 0 }
+
+  # Close running PowerToys processes (the bundle also does this itself).
+  # $env:ProgramW6432 is the real Program Files even when Intune runs this script in 32-bit PowerShell.
+  $installDir = Join-Path $env:ProgramW6432 'PowerToys'
+  Get-Process -Name 'PowerToys*' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+  $raw = [string]$entry.GetValue('QuietUninstallString')
+  if (-not $raw) { $raw = ([string]$entry.GetValue('UninstallString')) + ' /quiet' }
+  $exe = if ($raw -match '^\s*"([^"]+)"') { $Matches[1] }
+    elseif ($raw -match '^\s*(.+?\.exe)(\s|$)') { $Matches[1] }
+    else { throw "Could not parse uninstall command '$raw'." }
+  if (-not (Test-Path -LiteralPath $exe)) { throw "The PowerToys uninstaller '$exe' does not exist." }
+
+  $log = Join-Path $env:TEMP 'PowerToys-uninstall.log'
+  $process = Start-Process -FilePath $exe -ArgumentList '/uninstall', '/quiet', '/norestart', '/log', "`"$log`"" -Wait -PassThru
+  if ($process.ExitCode -notin 0, 1605, 1614, 1641, 3010) {
+    throw "PowerToys uninstall exited with code $($process.ExitCode) (log: $log)."
+  }
+
+  # Remove machine-wide leftovers from the install folder; per-user settings are preserved.
+  if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force -ErrorAction SilentlyContinue }
+  if ($process.ExitCode -in 1641, 3010) { exit 3010 }
+  exit 0
+iconFile: powertoys.png
+id: powertoys
+displayName: PowerToys
+publisher: Microsoft Corporation
+description: |
+  A set of utilities for power users to tune and streamline their Windows experience: FancyZones window layouts, PowerToys Run, Keyboard Manager, Color Picker, PowerRename and more.
+
+  Installed machine-wide (x64) from Microsoft's official release on GitHub. Users who already have the per-user build installed should uninstall it first.
+fileType: exe
+detectionType: script
+detectionScript: |
+  # The bundle registers a visible ARP entry whose DisplayVersion is the four-part product
+  # version. >= keeps older-version detection correct for supersedence.
+  $expected = [version]'<version>'
+  $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+  $arp = $hklm.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')
+  foreach ($name in $arp.GetSubKeyNames()) {
+    $key = $arp.OpenSubKey($name)
+    if ($key.GetValue('DisplayName') -ne 'PowerToys (Preview) x64' -or $key.GetValue('Publisher') -ne 'Microsoft Corporation') { continue }
+    $found = $null
+    if ([version]::TryParse([string]$key.GetValue('DisplayVersion'), [ref]$found) -and $found -ge $expected -and
+        (Test-Path -LiteralPath (Join-Path $env:ProgramW6432 'PowerToys\PowerToys.exe'))) {
+      Write-Output 'Detected'
+      exit 0
+    }
+  }
+  Write-Output 'Not Detected'
+  exit 1
+installExperience: system
+restartBehavior: suppress
+maximumInstallationTimeInMinutes: 60

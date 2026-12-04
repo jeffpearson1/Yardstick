@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "powertoys",
+  "recipePath": "Recipes/powertoys.yaml",
+  "recipeSha256": "386c02e64bd8f946f592dbd7f32056a5528ea660686e43f7a51c61febee290b0",
+  "validated": true,
+  "verdict": "Validated",
+  "reason": "",
+  "testedAt": "2026-11-30T16:35:03Z",
+  "studioVersion": "0.15.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "PowerToysSetup-0.102.3101.0-x64.exe",
+    "version": "0.102.3101.0",
+    "sha256": "F1D24A49346167322EB64A2458BD82810519920D1DA4C0AEB1788E54C345D142",
+    "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "PowerToysSetup-0.102.3101.0-x64.exe v0.102.3101.0 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (script: exit=1 stdout='Not Detected')"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\install.ps1'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=0 stdout='Detected'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\uninstall.ps1'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=1 stdout='Not Detected'"
+    },
+    {
+      "name": "Residue",
+      "status": "Pass",
+      "detail": "0 ARP entries and 0 directories remain"
+    }
+  ]
+}
