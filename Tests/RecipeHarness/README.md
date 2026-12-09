@@ -64,7 +64,7 @@ $recipe = "$project\Recipes\Development\obsidian.yaml"
 - `-Force` to continue when detection already passes before installation.
 - `-NoElevate` to skip system-context recipes instead of launching an elevated child.
 
-Manual-download recipes read `SoftwareDropbox` from `Local\preferences.yaml`. The harness copies staged media into its artifact directory and never archives, moves, or modifies the dropbox source.
+Manual-download recipes read `SoftwareDropbox` from `Local\preferences.yaml`. The harness copies staged media into its artifact directory and never archives, moves, or modifies the dropbox source. It prints the media's size and copy progress as it goes. When one of the recipe's five most recent earlier runs holds an identical copy (same relative paths, sizes and last-write times, so one a `postDownloadScript` did not change), `Invoke-RecipeLab.ps1` hard-links those files instead of copying them again, so a Package run after a Download takes seconds instead of re-copying gigabytes. The run's `summary.json` records which happened under `StagedMedia`.
 
 ## Shared icons and overrides
 

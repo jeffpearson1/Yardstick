@@ -711,8 +711,179 @@ function Get-RecipeHarnessSoftwareDropbox {
     [string](Import-YardstickPreferences -ProjectRoot $YardstickDevPath -AllowMissing)['SoftwareDropbox']
 }
 
+function Format-RecipeHarnessSize {
+    param([double] $Bytes)
+    if ($Bytes -ge 1GB) { return '{0:N1} GB' -f ($Bytes / 1GB) }
+    if ($Bytes -ge 1MB) { return '{0:N0} MB' -f ($Bytes / 1MB) }
+    return '{0:N0} KB' -f ($Bytes / 1KB)
+}
+
+function Format-RecipeHarnessDuration {
+    param([TimeSpan] $Duration)
+    if ($Duration.TotalMinutes -ge 1) { return '{0}m {1:00}s' -f [int][Math]::Floor($Duration.TotalMinutes), $Duration.Seconds }
+    return '{0:N1}s' -f $Duration.TotalSeconds
+}
+
+function Get-RecipeHarnessFileManifest {
+    <#
+    .SYNOPSIS
+    Every file under a folder, keyed by relative path, with its size and
+    last-write time: enough to tell that two trees hold the same copy.
+    Sub-folders (relative paths) go to -Folders when given.
+
+    .DESCRIPTION
+    Lists the tree once. On PowerShell 7 that is one .NET enumeration, about
+    six times faster than Get-ChildItem on a network share (11s against 64s
+    for the ZEN media's 2,500 entries).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [System.Collections.Generic.List[string]] $Folders
+    )
+
+    $root = (Get-Item -LiteralPath $Path -Force).FullName.TrimEnd('\')
+    $entries = if ('System.IO.EnumerationOptions' -as [type]) {
+        $options = [IO.EnumerationOptions]::new()
+        $options.RecurseSubdirectories = $true
+        $options.AttributesToSkip = 0   # include hidden and system files, as Copy-Item -Force would
+        [IO.DirectoryInfo]::new($root).EnumerateFileSystemInfos('*', $options)
+    } else {
+        Get-ChildItem -LiteralPath $root -Recurse -Force
+    }
+    $manifest = [ordered]@{}
+    foreach ($entry in $entries) {
+        $relative = $entry.FullName.Substring($root.Length + 1)
+        if ($entry -is [IO.DirectoryInfo]) {
+            if ($null -ne $Folders) { $Folders.Add($relative) }
+            continue
+        }
+        $manifest[$relative] = [pscustomobject]@{
+            Length = $entry.Length
+            LastWriteTimeUtc = $entry.LastWriteTimeUtc
+        }
+    }
+    $manifest
+}
+
+function Test-RecipeHarnessManifestMatch {
+    param([Parameter(Mandatory)] $Expected, [Parameter(Mandatory)] $Actual)
+
+    if ($Expected.Count -ne $Actual.Count) { return $false }
+    foreach ($key in $Expected.Keys) {
+        if (-not $Actual.Contains($key)) { return $false }
+        $e = $Expected[$key]; $a = $Actual[$key]
+        # Copies keep the source's last-write time; allow FAT/SMB's 2-second granularity.
+        if ($e.Length -ne $a.Length -or [Math]::Abs(($e.LastWriteTimeUtc - $a.LastWriteTimeUtc).TotalSeconds) -gt 2) { return $false }
+    }
+    $true
+}
+
+function Copy-RecipeHarnessStagedMedia {
+    <#
+    .SYNOPSIS
+    Puts a copy of staged media (a manual-download recipe's software dropbox
+    folder) into an empty build folder, printing progress as it goes.
+
+    .DESCRIPTION
+    Staged media can be gigabytes on a network share, and Copy-Item prints
+    nothing while it works. This prints the size up front, progress while it
+    copies, and the time it took.
+
+    When one of -ReuseFrom (earlier runs' build folders, newest first) holds
+    exactly the same files as the source (relative path, size, last-write
+    time), its files are hard-linked instead of copied again: instant, and no
+    extra disk. Only earlier harness copies are linked, never the source, so
+    the staged media itself is never shared with a build folder. If linking
+    fails (another volume, a file system without hard links), it copies.
+
+    Returns Mode ('Copied' or 'Linked'), Files, Bytes, ReusedFrom and Elapsed.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Source,
+        [Parameter(Mandatory)][string] $Destination,
+        [string[]] $ReuseFrom = @()
+    )
+
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $sourceRoot = (Get-Item -LiteralPath $Source -Force).FullName.TrimEnd('\')
+    $destinationRoot = (New-Item -ItemType Directory -Path $Destination -Force).FullName.TrimEnd('\')
+    Write-Host "Reading the staged media in $sourceRoot..."
+    $folders = [System.Collections.Generic.List[string]]::new()
+    $manifest = Get-RecipeHarnessFileManifest -Path $sourceRoot -Folders $folders
+    $totalBytes = [long]0
+    foreach ($entry in $manifest.Values) { $totalBytes += $entry.Length }
+    $sizeText = Format-RecipeHarnessSize $totalBytes
+
+    $result = [ordered]@{ Mode = 'Copied'; Files = $manifest.Count; Bytes = $totalBytes; ReusedFrom = $null; Elapsed = $null }
+
+    $reuse = $null
+    foreach ($candidate in $ReuseFrom) {
+        if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Container)) { continue }
+        if (Test-RecipeHarnessManifestMatch -Expected $manifest -Actual (Get-RecipeHarnessFileManifest -Path $candidate)) {
+            $reuse = (Get-Item -LiteralPath $candidate -Force).FullName.TrimEnd('\')
+            break
+        }
+    }
+
+    foreach ($folder in $folders) {
+        New-Item -ItemType Directory -Path (Join-Path $destinationRoot $folder) -Force | Out-Null
+    }
+
+    $linked = 0
+    if ($reuse) {
+        Write-Host "Linking $($manifest.Count) files ($sizeText) from the identical copy in $reuse instead of copying them again..."
+        try {
+            foreach ($relative in $manifest.Keys) {
+                New-Item -ItemType HardLink -Path (Join-Path $destinationRoot $relative) -Target (Join-Path $reuse $relative) -ErrorAction Stop | Out-Null
+                $linked++
+            }
+            $result.Mode = 'Linked'
+            $result.ReusedFrom = $reuse
+        } catch {
+            Write-Host "Could not link from the earlier copy ($($_.Exception.Message)); copying instead."
+            # Drop the links made so far: copying over a hard link would write
+            # into the earlier run's file.
+            if ($linked) {
+                foreach ($relative in @($manifest.Keys)[0..($linked - 1)]) {
+                    Remove-Item -LiteralPath (Join-Path $destinationRoot $relative) -Force
+                }
+            }
+        }
+    }
+
+    if ($result.Mode -eq 'Copied') {
+        Write-Host "Copying $($manifest.Count) files ($sizeText) from $sourceRoot..."
+        $copied = [long]0
+        $lastReport = [Diagnostics.Stopwatch]::StartNew()
+        $nextPercent = 10
+        foreach ($relative in $manifest.Keys) {
+            $length = $manifest[$relative].Length
+            $target = Join-Path $destinationRoot $relative
+            if ($length -ge 1GB) {
+                Write-Host "  Copying $relative ($(Format-RecipeHarnessSize $length))..."
+            }
+            # File.Copy keeps the last-write time, as Copy-Item does.
+            [IO.File]::Copy((Join-Path $sourceRoot $relative), $target, $true)
+            $copied += $length
+            $percent = if ($totalBytes) { [int][Math]::Floor(100 * $copied / $totalBytes) } else { 100 }
+            if ($percent -ge $nextPercent -or $lastReport.Elapsed.TotalSeconds -ge 30) {
+                Write-Host ("  {0}% · {1} of {2} · {3}" -f $percent, (Format-RecipeHarnessSize $copied), $sizeText, (Format-RecipeHarnessDuration $clock.Elapsed))
+                $nextPercent = ([int][Math]::Floor($percent / 10) + 1) * 10
+                $lastReport.Restart()
+            }
+        }
+    }
+
+    $result.Elapsed = $clock.Elapsed
+    $verb = if ($result.Mode -eq 'Linked') { 'Linked' } else { 'Copied' }
+    Write-Host "$verb $($manifest.Count) files ($sizeText) in $(Format-RecipeHarnessDuration $clock.Elapsed)."
+    [pscustomobject]$result
+}
+
 Export-ModuleMember -Function Test-IsElevated, Expand-RecipeString, Expand-RecipeToken,
 ConvertTo-ComparableVersion, Compare-DetectionValue, Get-InstalledPackage,
 Get-SystemSnapshot, Compare-SystemSnapshot, Invoke-TestProcess, Invoke-CommandLine,
 Invoke-DetectionScript, Get-RegistryValueForDetection, Test-RecipeDetection,
-Sync-RecipeHarnessSharedContent, Get-RecipeHarnessSoftwareDropbox
+Sync-RecipeHarnessSharedContent, Get-RecipeHarnessSoftwareDropbox, Copy-RecipeHarnessStagedMedia
