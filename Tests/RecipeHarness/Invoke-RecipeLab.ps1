@@ -95,6 +95,7 @@ $id = $recipeId
 # $dropboxPath/$dropboxFiles. The lab only reads and copies staged media.
 $dropboxPath = $null
 $dropboxFiles = @()
+$stagedMedia = $null
 $isManualDownload = $recipe.ContainsKey('manualDownload') -and [bool]$recipe['manualDownload']
 if ($isManualDownload) {
     $softwareDropbox = Get-RecipeHarnessSoftwareDropbox -YardstickDevPath $YardstickDevPath
@@ -133,7 +134,15 @@ New-Item -ItemType Directory -Path $harnessBuildDirectory -Force | Out-Null
 Push-Location $harnessBuildDirectory
 try {
     if ($isManualDownload) {
-        Copy-Item -Path (Join-Path $dropboxPath '*') -Destination $harnessBuildDirectory -Recurse -Force
+        # Staged media can be gigabytes on a network share. Print progress, and
+        # link an earlier run's identical copy (a Download before this Package)
+        # instead of copying it again.
+        $earlierCopies = @(Get-ChildItem -LiteralPath (Join-Path $artifactsRoot $recipeId) -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne $runStamp } |
+            Sort-Object Name -Descending |
+            Select-Object -First 5 |
+            ForEach-Object { Join-Path (Join-Path (Join-Path $_.FullName 'build') $id) ([string]$version) })
+        $stagedMedia = Copy-RecipeHarnessStagedMedia -Source $dropboxPath -Destination $harnessBuildDirectory -ReuseFrom $earlierCopies
     } elseif ($recipe.ContainsKey('downloadScript') -and $recipe['downloadScript']) {
         . ([ScriptBlock]::Create([string]$recipe['downloadScript']))
     } else {
@@ -173,6 +182,9 @@ $summary = [ordered]@{
     Signer = if ($signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { $null }
     FileVersion = $installer.VersionInfo.FileVersion
     ProductVersion = $installer.VersionInfo.ProductVersion
+}
+if ($stagedMedia) {
+    $summary['StagedMedia'] = if ($stagedMedia.ReusedFrom) { "Linked from $($stagedMedia.ReusedFrom)" } else { 'Copied from the software dropbox' }
 }
 
 if ($installer.Extension -ieq '.msi') {
