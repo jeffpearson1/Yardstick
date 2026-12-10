@@ -1,0 +1,98 @@
+# Claude Code CLI. Anthropic ships a signed standalone claude.exe (no MSI/EXE installer);
+# the vendor's install.ps1 only downloads it and runs `claude install` per user. This recipe
+# installs the same official binary machine-wide instead. Source: downloads.claude.ai,
+# version from /claude-code-releases/latest, SHA256 from the release manifest.json.
+url: https://downloads.claude.ai/claude-code-releases/latest
+urlRedirects: false
+preDownloadScript: |
+  $releaseBase = 'https://downloads.claude.ai/claude-code-releases'
+  $latest = (Invoke-RestMethod -Uri "$releaseBase/latest" -UseBasicParsing).ToString().Trim()
+  if ($latest -notmatch '^\d+\.\d+\.\d+$') {
+      throw "The Claude Code release endpoint returned an unexpected version: '$latest'."
+  }
+  $manifest = Invoke-RestMethod -Uri "$releaseBase/$latest/manifest.json" -UseBasicParsing
+  $claudeChecksum = [string]$manifest.platforms.'win32-x64'.checksum
+  if ($claudeChecksum -notmatch '^[a-f0-9]{64}$') {
+      throw "The Claude Code manifest for $latest has no win32-x64 checksum."
+  }
+  $version = $latest
+  $fileName = 'claude.exe'
+  $url = "$releaseBase/$latest/win32-x64/claude.exe"
+  $fileDetectionVersion = "$version.0"
+postDownloadScript: |
+  $actualChecksum = (Get-FileHash -LiteralPath (Join-Path $PWD.Path $fileName) -Algorithm SHA256).Hash.ToLower()
+  if ($actualChecksum -ne $claudeChecksum) {
+      throw "Claude Code checksum mismatch: expected $claudeChecksum, got $actualChecksum."
+  }
+  $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $PWD.Path $fileName)
+  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Anthropic, PBC') {
+      throw "Claude Code is not signed by Anthropic, PBC (status $($signature.Status))."
+  }
+powerShellInstallScript: |
+  $ErrorActionPreference = 'Stop'
+  $installDir = Join-Path $env:ProgramFiles 'ClaudeCode'
+  $source = Join-Path $PSScriptRoot '<filename>'
+  if (-not (Test-Path -LiteralPath $source)) { throw "claude.exe was not found at '$source'." }
+
+  Get-Process -Name 'claude' -ErrorAction SilentlyContinue |
+      Where-Object { $_.Path -eq (Join-Path $installDir 'claude.exe') } |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+
+  New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+  Copy-Item -LiteralPath $source -Destination (Join-Path $installDir 'claude.exe') -Force
+
+  $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+  $entries = @($machinePath -split ';' | Where-Object { $_ })
+  if ($entries -notcontains $installDir) {
+      [Environment]::SetEnvironmentVariable('Path', (($entries + $installDir) -join ';'), 'Machine')
+  }
+  # Intune owns the version, so stop the per-user self-updater.
+  [Environment]::SetEnvironmentVariable('DISABLE_AUTOUPDATER', '1', 'Machine')
+
+  $arp = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ClaudeCode'
+  New-Item -Path $arp -Force | Out-Null
+  $values = @{
+      DisplayName     = 'Claude Code'
+      DisplayVersion  = '<version>'
+      Publisher       = 'Anthropic, PBC'
+      InstallLocation = $installDir
+      DisplayIcon     = (Join-Path $installDir 'claude.exe')
+      UninstallString = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Remove-Item -LiteralPath ''' + $installDir + ''' -Recurse -Force"'
+  }
+  foreach ($name in $values.Keys) { New-ItemProperty -Path $arp -Name $name -Value $values[$name] -PropertyType String -Force | Out-Null }
+  New-ItemProperty -Path $arp -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $arp -Name NoRepair -Value 1 -PropertyType DWord -Force | Out-Null
+  exit 0
+powerShellUninstallScript: |
+  $ErrorActionPreference = 'Stop'
+  $installDir = Join-Path $env:ProgramFiles 'ClaudeCode'
+
+  Get-Process -Name 'claude' -ErrorAction SilentlyContinue |
+      Where-Object { $_.Path -like "$installDir\*" } |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+
+  $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+  $entries = @($machinePath -split ';' | Where-Object { $_ -and $_ -ne $installDir })
+  [Environment]::SetEnvironmentVariable('Path', ($entries -join ';'), 'Machine')
+  [Environment]::SetEnvironmentVariable('DISABLE_AUTOUPDATER', $null, 'Machine')
+
+  if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force }
+  Remove-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ClaudeCode' -Recurse -Force -ErrorAction SilentlyContinue
+  exit 0
+iconFile: claudecode.png
+id: claudecode
+displayName: Claude Code
+publisher: Anthropic, PBC
+description: |
+    Claude Code is Anthropic's agentic coding assistant for the terminal. This package installs the official signed claude.exe machine-wide to C:\Program Files\ClaudeCode and adds it to the system PATH. Automatic self-updates are disabled so Intune controls the version.
+
+    Claude Code on Windows needs Git for Windows (Git Bash) installed to run shell commands; deploy it separately.
+detectionType: file
+fileDetectionPath: C:\Program Files\ClaudeCode
+fileDetectionName: claude.exe
+fileDetectionMethod: version
+fileDetectionOperator: greaterThanOrEqual
+architecture: x64
+installExperience: system
+restartBehavior: suppress
+minOSVersion: W10_20H2
