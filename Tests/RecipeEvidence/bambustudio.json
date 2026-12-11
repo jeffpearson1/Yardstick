@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "bambustudio",
+  "recipePath": "Recipes/bambustudio.yaml",
+  "recipeSha256": "2e962dd896b3f6dff49e1903c4a227629fda718ba288bada52bbfe3b046aa76b",
+  "validated": true,
+  "verdict": "ValidatedWithWarnings",
+  "reason": "",
+  "testedAt": "2026-12-11T16:08:20Z",
+  "studioVersion": "0.15.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "Bambu_Studio_v02.09.02.65-20261207204539.exe",
+    "version": "02.09.02.65",
+    "sha256": "E93E9C97AA471D32B9695CA2D7E76C9FB20875F8C3DF5CC9F707CD6F1DF9AA15",
+    "signer": "CN=\"Shanghai Lunkuo Technology Co., Ltd\", O=\"Shanghai Lunkuo Technology Co., Ltd\", L=Shanghai, S=Shanghai, C=CN, OID.1.3.6.1.4.1.311.60.2.1.2=Shanghai, OID.1.3.6.1.4.1.311.60.2.1.3=CN, SERIALNUMBER=91310120MA1J0TKL4G, OID.2.5.4.15=Private Organization"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "Bambu_Studio_v02.09.02.65-20261207204539.exe v02.09.02.65 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (registry/version: 'HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Bambu Studio\\DisplayVersion' = '' greaterThanOrEqual '02.09.02.65')"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='Bambu_Studio_v02.09.02.65-20261207204539.exe /S'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "registry/version: 'HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Bambu Studio\\DisplayVersion' = '02.09.02.65' greaterThanOrEqual '02.09.02.65'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='\"%ProgramW6432%\\Bambu Studio\\uninstall.exe\" /S'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "registry/version: 'HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Bambu Studio\\DisplayVersion' = '' greaterThanOrEqual '02.09.02.65'"
+    },
+    {
+      "name": "Residue",
+      "status": "Warn",
+      "detail": "3 ARP entries and 0 directories remain"
+    }
+  ]
+}

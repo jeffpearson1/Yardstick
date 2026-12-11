@@ -2,7 +2,7 @@ url: https://github.com/bambulab/BambuStudio
 urlRedirects: false
 preDownloadScript: |
   using module .\Modules\Custom\GithubDownloader.psm1
-  $downloadFileRegex = 'Bambu_Studio_win-v.*\.exe$'
+  $downloadFileRegex = 'Bambu_Studio_(win[-_])?v[0-9].*\.exe$'
   $versionRegex = '[0-9]{2}(\.[0-9]{2}){3}'
   $Script:downloader = [GithubDownloader]::new($url, $downloadFileRegex, $versionRegex)
   $downloader.Update()
@@ -14,7 +14,7 @@ preDownloadScript: |
   $fileName = $downloader.Filename
   $registryDetectionValue = $version
 installScript: <filename> /S
-uninstallScript: '%ProgramFiles%\Bambu Studio\uninstall.exe /S'
+uninstallScript: '"%ProgramW6432%\Bambu Studio\uninstall.exe" /S'
 iconFile: bambustudio.png
 id: bambustudio
 displayName: Bambu Studio
