@@ -10,9 +10,20 @@ preDownloadScript: |
   if (-not $latest) { throw 'No Maxon App combo installer was found in the official manifest service.' }
   $version = [string]$latest.version
   if ($version -notmatch '^[0-9]+(\.[0-9]+)+$') { throw "Unexpected Maxon App version string '$version'." }
-  $fileName = "Maxon_App_${version}_Win.exe"
-  $url = "https://mx-app-blob-prod.maxon.net/mx-package-production/website/windows/maxon/maxonapp/releases/$version/$fileName"
+  # The manifest publishes the installer as a ZIP under its azroot path. The loose .exe under
+  # /website/ lags behind new releases and 404s (2027.1.1), so download the ZIP and unwrap it.
+  $azroot = [string]$latest.computed.azroot
+  if (-not $azroot) { $azroot = "installer/windows/maxon/maxonapp/releases/$version" }
+  $exeName = "Maxon_App_${version}_Win.exe"
+  $fileName = [string]$latest.payload.filename
+  if (-not $fileName) { $fileName = "Maxon_App_${version}_Win.zip" }
+  $url = "https://mx-app-blob-prod.maxon.net/mx-package-production/$azroot/$fileName"
   $fileDetectionVersion = Format-FileDetectionVersion $version
+postDownloadScript: |
+  Expand-Archive -LiteralPath $fileName -DestinationPath . -Force
+  if (-not (Test-Path -LiteralPath $exeName)) { throw "$exeName was not found inside $fileName." }
+  Remove-Item -LiteralPath $fileName -Force
+  $fileName = $exeName
 installScript: <filename> --mode unattended --unattendedmodeui none --elevated 1 --do_not_execute_maxonapp 1
 powerShellUninstallScript: |
   # Maxon App registers no ARP entry and ships no uninstaller executable. The vendor's supported
