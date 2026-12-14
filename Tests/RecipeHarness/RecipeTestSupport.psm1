@@ -69,7 +69,9 @@ function ConvertTo-ComparableVersion {
     if ([string]::IsNullOrWhiteSpace($candidate)) { return $null }
     $parts = @($candidate -split '\.' | Where-Object { $_ -ne '' } | Select-Object -First 4)
     if ($parts.Count -eq 0) { return $null }
-    if ($parts.Count -eq 1) { $parts += '0' }
+    # Pad to four parts: [version]'1.0.9273' has Revision -1 and would sort
+    # below '1.0.9273.0', failing an equal version (Intune treats them as one).
+    while ($parts.Count -lt 4) { $parts += '0' }
     $normalized = ($parts | ForEach-Object { [int]$_ }) -join '.'
     $parsed = $null
     if ([version]::TryParse($normalized, [ref]$parsed)) { return $parsed }
