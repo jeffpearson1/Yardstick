@@ -7,12 +7,19 @@
 #
 # The vendor publishes no version for the library, so the package version is the Last-Modified date
 # of LTspiceLib.db.gz. The .db is a SQLite file whose rows are qCompress blobs; the tree is
-# expanded at packaging time (winsqlite3.dll, no external tools) and every file is checked against
-# the row's size and CRC-32. The LTspice app itself is the Intune dependency: add "LTspice" as a
-# dependency of this app in Intune (Yardstick carries it over to each new version).
+# expanded at packaging time by Expand-LTspiceLibrary (Modules/Custom/LTspiceLibrary.psm1) and every
+# file is checked against the row's size and CRC-32. Upgrades remove package-owned files the new
+# library no longer ships, and a profile that cannot be updated fails the install. The LTspice app
+# itself is the Intune dependency: add "LTspice" as a dependency of this app in Intune (Yardstick
+# carries it over to each new version).
 url: https://LTspice.analog.com/fieldsync_26/LTspiceLib.db.gz
 urlRedirects: false
 preDownloadScript: |
+  # Yardstick imports Modules\Custom on each run; the recipe test harness does not. This script
+  # runs from the Yardstick root in both.
+  if (-not (Get-Command Expand-LTspiceLibrary -ErrorAction SilentlyContinue)) {
+    Import-Module .\Modules\Custom\LTspiceLibrary.psm1 -Global -ErrorAction Stop
+  }
   $ltLibBase = 'https://LTspice.analog.com/fieldsync_26'
   $url = "$ltLibBase/LTspiceLib.db.gz"
   $fileName = 'LTspiceLib.db.gz'
@@ -63,113 +70,7 @@ postDownloadScript: |
     throw "Unpacked LTspiceLib.db is not the $ltDbSize bytes release.log lists."
   }
 
-  if (-not ('YsLtSqlite' -as [type])) {
-    Add-Type -TypeDefinition @'
-  using System;
-  using System.Collections.Generic;
-  using System.IO;
-  using System.IO.Compression;
-  using System.Runtime.InteropServices;
-
-  public static class YsLtSqlite {
-    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPStr)] string f, out IntPtr db, int flags, IntPtr vfs);
-    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_close(IntPtr db);
-    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_prepare_v2(IntPtr db, [MarshalAs(UnmanagedType.LPStr)] string sql, int n, out IntPtr st, IntPtr tail);
-    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_step(IntPtr st);
-    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_finalize(IntPtr st);
-    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern long sqlite3_column_int64(IntPtr st, int i);
-    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr sqlite3_column_text(IntPtr st, int i);
-    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr sqlite3_column_blob(IntPtr st, int i);
-    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_column_bytes(IntPtr st, int i);
-
-    static string Text(IntPtr st, int i) { IntPtr p = sqlite3_column_text(st, i); return p == IntPtr.Zero ? null : Marshal.PtrToStringAnsi(p); }
-    static byte[] Blob(IntPtr st, int i) {
-      int n = sqlite3_column_bytes(st, i);
-      byte[] b = new byte[n];
-      if (n > 0) Marshal.Copy(sqlite3_column_blob(st, i), b, 0, n);
-      return b;
-    }
-
-    // Library rows are qCompress blobs: 4-byte big-endian length, then a zlib stream.
-    static byte[] Inflate(byte[] blob, long expected) {
-      if (blob.Length <= 4) return new byte[0];
-      using (var ms = new MemoryStream(blob, 6, blob.Length - 6))
-      using (var ds = new DeflateStream(ms, CompressionMode.Decompress))
-      using (var outMs = new MemoryStream((int)Math.Max(expected, 16))) {
-        ds.CopyTo(outMs);
-        return outMs.ToArray();
-      }
-    }
-
-    static uint[] table;
-    static uint Crc32(byte[] data) {
-      if (table == null) {
-        table = new uint[256];
-        for (uint i = 0; i < 256; i++) { uint c = i; for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1; table[i] = c; }
-      }
-      uint crc = 0xFFFFFFFFu;
-      foreach (byte b in data) crc = table[(crc ^ b) & 0xFF] ^ (crc >> 8);
-      return ~crc;
-    }
-
-    // Writes the library tree for one LTspice release under root and returns the relative paths
-    // (directories end in a backslash). Throws on any size or CRC-32 mismatch.
-    public static string[] Extract(string dbPath, string root, long ltspiceVersion) {
-      IntPtr db;
-      if (sqlite3_open_v2(dbPath, out db, 1, IntPtr.Zero) != 0) throw new InvalidOperationException("Could not open " + dbPath);
-      var parent = new Dictionary<long, long>();
-      var name = new Dictionary<long, string>();
-      var rel = new List<string>();
-      try {
-        string sql = "SELECT n.id, COALESCE(n.parent_id,0), n.name, n.is_directory, n.size, n.crc, n.created_at, n.bin FROM nodes n " +
-          "WHERE n.Remove = 0 AND n.min_ltspice = (SELECT MAX(m.min_ltspice) FROM nodes m WHERE m.parent_id IS n.parent_id AND m.name = n.name AND m.min_ltspice <= " + ltspiceVersion + ") " +
-          "ORDER BY n.id";
-        IntPtr st;
-        if (sqlite3_prepare_v2(db, sql, -1, out st, IntPtr.Zero) != 0) throw new InvalidOperationException("Unexpected library database schema.");
-        var rows = new List<object[]>();
-        while (sqlite3_step(st) == 100) {
-          long id = sqlite3_column_int64(st, 0);
-          parent[id] = sqlite3_column_int64(st, 1);
-          name[id] = Text(st, 2);
-          if (sqlite3_column_int64(st, 3) != 0) { rows.Add(new object[] { id, true, 0L, 0L, null, null }); continue; }
-          rows.Add(new object[] { id, false, sqlite3_column_int64(st, 4), sqlite3_column_int64(st, 5), Text(st, 6), Blob(st, 7) });
-        }
-        sqlite3_finalize(st);
-
-        var cache = new Dictionary<long, string>();
-        Func<long, string> pathOf = null;
-        pathOf = delegate (long id) {
-          string cached;
-          if (cache.TryGetValue(id, out cached)) return cached;
-          long p = parent[id];
-          string r = (p == 0 || !name.ContainsKey(p)) ? name[id] : pathOf(p) + "\\" + name[id];
-          cache[id] = r;
-          return r;
-        };
-
-        foreach (var row in rows) {
-          long id = (long)row[0];
-          string relPath = pathOf(id);
-          string full = Path.Combine(root, relPath);
-          if ((bool)row[1]) { Directory.CreateDirectory(full); rel.Add(relPath + "\\"); continue; }
-          long size = (long)row[2];
-          byte[] data = Inflate((byte[])row[5], size);
-          if (data.Length != size) throw new InvalidDataException("Size mismatch for " + relPath);
-          if (Crc32(data) != (uint)(long)row[3]) throw new InvalidDataException("CRC-32 mismatch for " + relPath);
-          Directory.CreateDirectory(Path.GetDirectoryName(full));
-          File.WriteAllBytes(full, data);
-          DateTime stamp;
-          if (row[4] != null && DateTime.TryParse((string)row[4], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out stamp)) File.SetLastWriteTimeUtc(full, stamp);
-          rel.Add(relPath);
-        }
-      } finally { sqlite3_close(db); }
-      return rel.ToArray();
-    }
-  }
-  '@
-  }
-
-  $ltEntries = [YsLtSqlite]::Extract($ltDbPath, (Join-Path $ltPkg 'LTspice'), $ltAppNumber)
+  $ltEntries = @(Expand-LTspiceLibrary -DatabasePath $ltDbPath -Destination (Join-Path $ltPkg 'LTspice') -LTspiceVersion $ltAppNumber)
   if (@($ltEntries | Where-Object { $_ -like 'lib\*' -and $_ -notlike '*\' }).Count -lt 1000) {
     throw 'The unpacked LTspice library holds far fewer model files than expected.'
   }
@@ -208,31 +109,57 @@ powerShellInstallScript: |
   $roamingTargets = @()
   $profileList = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
   foreach ($key in Get-ChildItem -LiteralPath $profileList) {
-    if ($key.PSChildName -notlike 'S-1-5-21-*') { continue }
+    # Local and domain accounts (S-1-5-21) and Entra ID accounts (S-1-12-1).
+    if ($key.PSChildName -notlike 'S-1-5-21-*' -and $key.PSChildName -notlike 'S-1-12-1-*') { continue }
     $path = [Environment]::ExpandEnvironmentVariables([string]$key.GetValue('ProfileImagePath'))
     if ($path -and (Test-Path -LiteralPath (Join-Path $path 'AppData\Local'))) {
       $targets += Join-Path $path 'AppData\Local\LTspice'
       $roamingTargets += Join-Path $path 'AppData\Roaming\LTspice\LTspice.ini'
     }
   }
-  $defaultTarget = Join-Path $env:SystemDrive 'Users\Default\AppData\Local\LTspice'
-  $targets += $defaultTarget
+  $targets += Join-Path $env:SystemDrive 'Users\Default\AppData\Local\LTspice'
   $roamingTargets += Join-Path $env:SystemDrive 'Users\Default\AppData\Roaming\LTspice\LTspice.ini'
 
+  # Files and folders the previous package placed that this one no longer ships.
+  $newEntries = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'manifest.txt'))
+  $oldManifest = Join-Path $stateDir 'manifest.txt'
+  $obsolete = @()
+  if (Test-Path -LiteralPath $oldManifest) {
+    $keep = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $newEntries) { [void]$keep.Add($entry) }
+    $obsolete = @([IO.File]::ReadAllLines($oldManifest) | Where-Object { $_ -and -not $keep.Contains($_) })
+  }
+  $obsoleteFiles = @($obsolete | Where-Object { -not $_.EndsWith('\') })
+  $obsoleteDirs = @($obsolete | Where-Object { $_.EndsWith('\') } | Sort-Object { $_.Length } -Descending)
+
+  # Every profile must be updated: the manifest, Active Setup and ARP marker below record success.
+  $failures = @()
   foreach ($target in $targets) {
     try {
+      foreach ($file in $obsoleteFiles) {
+        $full = Join-Path $target $file
+        if (Test-Path -LiteralPath $full -PathType Leaf) { Remove-Item -LiteralPath $full -Force }
+      }
+      foreach ($dir in $obsoleteDirs) {
+        $full = Join-Path $target $dir
+        if ((Test-Path -LiteralPath $full -PathType Container) -and -not (Get-ChildItem -LiteralPath $full -Force)) {
+          Remove-Item -LiteralPath $full -Force
+        }
+      }
       New-Item -ItemType Directory -Path $target -Force | Out-Null
       & robocopy.exe $source $target /E /COPY:DAT /DCOPY:DAT /R:2 /W:2 /MT:16 /NFL /NDL /NJH /NJS /NP | Out-Null
       if ($LASTEXITCODE -ge 8) { throw "robocopy exit code $LASTEXITCODE" }
       Copy-Item -LiteralPath $database -Destination (Join-Path $target 'LTspiceLib.db') -Force
     } catch {
-      if ($target -eq $defaultTarget) { throw }
-      Write-Warning "Could not update ${target}: $_"
+      $failures += "${target}: $_"
     }
+  }
+  if ($failures.Count -gt 0) {
+    throw "Could not update $($failures.Count) LTspice folder(s):`n$($failures -join "`n")"
   }
 
   New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
-  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'manifest.txt') -Destination (Join-Path $stateDir 'manifest.txt') -Force
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'manifest.txt') -Destination $oldManifest -Force
   $stampScript = Join-Path $stateDir 'Set-LTspiceStamp.ps1'
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Set-LTspiceStamp.ps1') -Destination $stampScript -Force
 
@@ -261,7 +188,7 @@ powerShellUninstallScript: |
   $targets = @()
   $profileList = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
   foreach ($key in Get-ChildItem -LiteralPath $profileList) {
-    if ($key.PSChildName -notlike 'S-1-5-21-*') { continue }
+    if ($key.PSChildName -notlike 'S-1-5-21-*' -and $key.PSChildName -notlike 'S-1-12-1-*') { continue }
     $path = [Environment]::ExpandEnvironmentVariables([string]$key.GetValue('ProfileImagePath'))
     if ($path) { $targets += Join-Path $path 'AppData\Local\LTspice' }
   }
@@ -313,6 +240,7 @@ detectionScript: |
   exit 1
 architecture: x64
 maximumInstallationTimeInMinutes: 30
+numVersionsToKeep: 2
 installExperience: system
 restartBehavior: suppress
 minOSVersion: W11_24H2
