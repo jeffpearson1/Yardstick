@@ -50,6 +50,8 @@ if ($Stage -eq 'Schema') {
 Import-Module (Join-Path $PSScriptRoot 'RecipeTestSupport.psm1') -Force -ErrorAction Stop
 Import-Module powershell-yaml -MinimumVersion 0.4.12 -ErrorAction Stop
 Import-Module (Join-Path $YardstickDevPath 'Yardstick.psd1') -Force -ErrorAction Stop
+# Yardstick imports Modules\Custom on each run; recipe scripts rely on it.
+Import-RecipeHarnessCustomModule -YardstickDevPath $YardstickDevPath
 Import-Module BitsTransfer -ErrorAction Stop
 
 $recipe = Get-Content -LiteralPath $RecipePath -Raw | ConvertFrom-Yaml

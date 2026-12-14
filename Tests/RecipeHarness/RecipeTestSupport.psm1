@@ -696,6 +696,27 @@ function Sync-RecipeHarnessSharedContent {
     }
 }
 
+function Import-RecipeHarnessCustomModule {
+    <#
+    .SYNOPSIS
+    Imports every module in Modules\Custom into the global scope, as a Yardstick
+    run does, so recipe scripts can call their functions without importing them.
+
+    .DESCRIPTION
+    Invoke-YardstickRun imports Modules\Custom\*.psm1 with -Scope Global -Force
+    before it processes any recipe. The harness does the same at startup. A module
+    that fails to import stops the harness, because it would break a Yardstick run.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $YardstickDevPath)
+
+    $folder = Join-Path $YardstickDevPath 'Modules\Custom'
+    if (-not (Test-Path -LiteralPath $folder -PathType Container)) { return }
+    foreach ($module in Get-ChildItem -LiteralPath $folder -Filter '*.psm1' -File | Sort-Object Name) {
+        Import-Module $module.FullName -Scope Global -Force -ErrorAction Stop
+    }
+}
+
 function Get-RecipeHarnessSoftwareDropbox {
     <#
     .SYNOPSIS
@@ -888,4 +909,4 @@ Export-ModuleMember -Function Test-IsElevated, Expand-RecipeString, Expand-Recip
 ConvertTo-ComparableVersion, Compare-DetectionValue, Get-InstalledPackage,
 Get-SystemSnapshot, Compare-SystemSnapshot, Invoke-TestProcess, Invoke-CommandLine,
 Invoke-DetectionScript, Get-RegistryValueForDetection, Test-RecipeDetection,
-Sync-RecipeHarnessSharedContent, Get-RecipeHarnessSoftwareDropbox, Copy-RecipeHarnessStagedMedia
+Sync-RecipeHarnessSharedContent, Import-RecipeHarnessCustomModule, Get-RecipeHarnessSoftwareDropbox, Copy-RecipeHarnessStagedMedia
