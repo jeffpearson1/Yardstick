@@ -1,0 +1,318 @@
+# Pre-installs the current LTspice component library (models, symbols, examples) so a fresh
+# profile never unpacks 16k files on first launch and never shows the "last updated N days ago"
+# prompt. LTspice keeps the library as LTspiceLib.db plus an unpacked tree in
+# %LOCALAPPDATA%\LTspice, and compares the .db's size and checksums with the vendor manifest
+# (fieldsync_26/release.log.gz). This package places the current .db and the unpacked tree in every
+# existing profile and the Default profile.
+#
+# The vendor publishes no version for the library, so the package version is the Last-Modified date
+# of LTspiceLib.db.gz. The .db is a SQLite file whose rows are qCompress blobs; the tree is
+# expanded at packaging time (winsqlite3.dll, no external tools) and every file is checked against
+# the row's size and CRC-32. The LTspice app itself is the Intune dependency: add "LTspice" as a
+# dependency of this app in Intune (Yardstick carries it over to each new version).
+url: https://LTspice.analog.com/fieldsync_26/LTspiceLib.db.gz
+urlRedirects: false
+preDownloadScript: |
+  $ltLibBase = 'https://LTspice.analog.com/fieldsync_26'
+  $url = "$ltLibBase/LTspiceLib.db.gz"
+  $fileName = 'LTspiceLib.db.gz'
+
+  # Release manifest: "<db bytes> <gz bytes> <4 checksum words> <flags> .\LTspiceLib.db"
+  $ltManifestGz = Join-Path $Temp 'ltspice-release.log.gz'
+  Invoke-WebRequest -Uri "$ltLibBase/release.log.gz" -OutFile $ltManifestGz -UseBasicParsing -ErrorAction Stop
+  $ltIn = [IO.File]::OpenRead($ltManifestGz)
+  try {
+    $ltZip = New-Object IO.Compression.GZipStream($ltIn, [IO.Compression.CompressionMode]::Decompress)
+    $ltReader = New-Object IO.StreamReader($ltZip)
+    $ltManifest = $ltReader.ReadToEnd()
+  } finally { $ltIn.Dispose() }
+  Remove-Item -LiteralPath $ltManifestGz -Force -ErrorAction SilentlyContinue
+  if ($ltManifest -notmatch '(?m)^\s*(\d+)\s+(\d+)\s+(?:[0-9A-Fa-f]{8}\s+){4}\d+\s+\.\\LTspiceLib\.db\s*$') {
+    throw 'release.log lists no LTspiceLib.db entry in the expected format.'
+  }
+  $ltDbSize = [int64]$Matches[1]
+  $ltGzSize = [int64]$Matches[2]
+
+  $ltHead = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -ErrorAction Stop
+  if ([int64]@($ltHead.Headers['Content-Length'])[0] -ne $ltGzSize) {
+    throw "LTspiceLib.db.gz size does not match release.log ($ltGzSize bytes); the vendor may be mid-publish."
+  }
+  $ltStamp = [datetime]::MinValue
+  $ltModified = [string]@($ltHead.Headers['Last-Modified'])[0]
+  if (-not [datetime]::TryParse($ltModified, [ref]$ltStamp)) { throw "Could not parse the Last-Modified header '$ltModified'." }
+  $ltStamp = $ltStamp.ToUniversalTime()
+  $version = '{0}.{1}.{2}' -f $ltStamp.Year, $ltStamp.Month, $ltStamp.Day
+
+  # Library rows are versioned by the LTspice release (major*1000000 + minor*1000 + patch).
+  $ltUpdates = (Invoke-WebRequest -Uri 'https://LTspice.analog.com/download/updates.txt' -UseBasicParsing -ErrorAction Stop).Content
+  if ($ltUpdates -notmatch '(?m)^\s*ProductVersion\s*=\s*(\d+)\.(\d+)\.(\d+)') { throw 'updates.txt lists no ProductVersion.' }
+  $ltAppNumber = [int64]$Matches[1] * 1000000 + [int64]$Matches[2] * 1000 + [int64]$Matches[3]
+postDownloadScript: |
+  $ltPkg = "$BuildSpace\$id\$version"
+  $ltGzPath = Join-Path $ltPkg 'LTspiceLib.db.gz'
+  $ltDbPath = Join-Path $ltPkg 'LTspiceLib.db'
+
+  $ltIn = [IO.File]::OpenRead($ltGzPath)
+  try {
+    $ltZip = New-Object IO.Compression.GZipStream($ltIn, [IO.Compression.CompressionMode]::Decompress)
+    $ltOut = [IO.File]::Create($ltDbPath)
+    try { $ltZip.CopyTo($ltOut) } finally { $ltOut.Dispose() }
+  } finally { $ltIn.Dispose() }
+  Remove-Item -LiteralPath $ltGzPath -Force
+  if ((Get-Item -LiteralPath $ltDbPath).Length -ne $ltDbSize) {
+    throw "Unpacked LTspiceLib.db is not the $ltDbSize bytes release.log lists."
+  }
+
+  if (-not ('YsLtSqlite' -as [type])) {
+    Add-Type -TypeDefinition @'
+  using System;
+  using System.Collections.Generic;
+  using System.IO;
+  using System.IO.Compression;
+  using System.Runtime.InteropServices;
+
+  public static class YsLtSqlite {
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPStr)] string f, out IntPtr db, int flags, IntPtr vfs);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_close(IntPtr db);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_prepare_v2(IntPtr db, [MarshalAs(UnmanagedType.LPStr)] string sql, int n, out IntPtr st, IntPtr tail);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_step(IntPtr st);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_finalize(IntPtr st);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern long sqlite3_column_int64(IntPtr st, int i);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr sqlite3_column_text(IntPtr st, int i);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr sqlite3_column_blob(IntPtr st, int i);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] static extern int sqlite3_column_bytes(IntPtr st, int i);
+
+    static string Text(IntPtr st, int i) { IntPtr p = sqlite3_column_text(st, i); return p == IntPtr.Zero ? null : Marshal.PtrToStringAnsi(p); }
+    static byte[] Blob(IntPtr st, int i) {
+      int n = sqlite3_column_bytes(st, i);
+      byte[] b = new byte[n];
+      if (n > 0) Marshal.Copy(sqlite3_column_blob(st, i), b, 0, n);
+      return b;
+    }
+
+    // Library rows are qCompress blobs: 4-byte big-endian length, then a zlib stream.
+    static byte[] Inflate(byte[] blob, long expected) {
+      if (blob.Length <= 4) return new byte[0];
+      using (var ms = new MemoryStream(blob, 6, blob.Length - 6))
+      using (var ds = new DeflateStream(ms, CompressionMode.Decompress))
+      using (var outMs = new MemoryStream((int)Math.Max(expected, 16))) {
+        ds.CopyTo(outMs);
+        return outMs.ToArray();
+      }
+    }
+
+    static uint[] table;
+    static uint Crc32(byte[] data) {
+      if (table == null) {
+        table = new uint[256];
+        for (uint i = 0; i < 256; i++) { uint c = i; for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1; table[i] = c; }
+      }
+      uint crc = 0xFFFFFFFFu;
+      foreach (byte b in data) crc = table[(crc ^ b) & 0xFF] ^ (crc >> 8);
+      return ~crc;
+    }
+
+    // Writes the library tree for one LTspice release under root and returns the relative paths
+    // (directories end in a backslash). Throws on any size or CRC-32 mismatch.
+    public static string[] Extract(string dbPath, string root, long ltspiceVersion) {
+      IntPtr db;
+      if (sqlite3_open_v2(dbPath, out db, 1, IntPtr.Zero) != 0) throw new InvalidOperationException("Could not open " + dbPath);
+      var parent = new Dictionary<long, long>();
+      var name = new Dictionary<long, string>();
+      var rel = new List<string>();
+      try {
+        string sql = "SELECT n.id, COALESCE(n.parent_id,0), n.name, n.is_directory, n.size, n.crc, n.created_at, n.bin FROM nodes n " +
+          "WHERE n.Remove = 0 AND n.min_ltspice = (SELECT MAX(m.min_ltspice) FROM nodes m WHERE m.parent_id IS n.parent_id AND m.name = n.name AND m.min_ltspice <= " + ltspiceVersion + ") " +
+          "ORDER BY n.id";
+        IntPtr st;
+        if (sqlite3_prepare_v2(db, sql, -1, out st, IntPtr.Zero) != 0) throw new InvalidOperationException("Unexpected library database schema.");
+        var rows = new List<object[]>();
+        while (sqlite3_step(st) == 100) {
+          long id = sqlite3_column_int64(st, 0);
+          parent[id] = sqlite3_column_int64(st, 1);
+          name[id] = Text(st, 2);
+          if (sqlite3_column_int64(st, 3) != 0) { rows.Add(new object[] { id, true, 0L, 0L, null, null }); continue; }
+          rows.Add(new object[] { id, false, sqlite3_column_int64(st, 4), sqlite3_column_int64(st, 5), Text(st, 6), Blob(st, 7) });
+        }
+        sqlite3_finalize(st);
+
+        var cache = new Dictionary<long, string>();
+        Func<long, string> pathOf = null;
+        pathOf = delegate (long id) {
+          string cached;
+          if (cache.TryGetValue(id, out cached)) return cached;
+          long p = parent[id];
+          string r = (p == 0 || !name.ContainsKey(p)) ? name[id] : pathOf(p) + "\\" + name[id];
+          cache[id] = r;
+          return r;
+        };
+
+        foreach (var row in rows) {
+          long id = (long)row[0];
+          string relPath = pathOf(id);
+          string full = Path.Combine(root, relPath);
+          if ((bool)row[1]) { Directory.CreateDirectory(full); rel.Add(relPath + "\\"); continue; }
+          long size = (long)row[2];
+          byte[] data = Inflate((byte[])row[5], size);
+          if (data.Length != size) throw new InvalidDataException("Size mismatch for " + relPath);
+          if (Crc32(data) != (uint)(long)row[3]) throw new InvalidDataException("CRC-32 mismatch for " + relPath);
+          Directory.CreateDirectory(Path.GetDirectoryName(full));
+          File.WriteAllBytes(full, data);
+          DateTime stamp;
+          if (row[4] != null && DateTime.TryParse((string)row[4], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out stamp)) File.SetLastWriteTimeUtc(full, stamp);
+          rel.Add(relPath);
+        }
+      } finally { sqlite3_close(db); }
+      return rel.ToArray();
+    }
+  }
+  '@
+  }
+
+  $ltEntries = [YsLtSqlite]::Extract($ltDbPath, (Join-Path $ltPkg 'LTspice'), $ltAppNumber)
+  if (@($ltEntries | Where-Object { $_ -like 'lib\*' -and $_ -notlike '*\' }).Count -lt 1000) {
+    throw 'The unpacked LTspice library holds far fewer model files than expected.'
+  }
+  [IO.File]::WriteAllLines((Join-Path $ltPkg 'manifest.txt'), [string[]]$ltEntries)
+
+  # LTspice shows "The last time your installation was updated was N days ago" from
+  # [Options] LastWebUpdateTime (Unix seconds) in %APPDATA%\LTspice\LTspice.ini. This helper sets only
+  # that key and leaves every other user setting alone.
+  $ltStampScript = @'
+  param([string]$IniPath = (Join-Path $env:APPDATA 'LTspice\LTspice.ini'))
+  $ErrorActionPreference = 'Stop'
+  $enc = [Text.Encoding]::GetEncoding(1252)
+  $line = 'LastWebUpdateTime=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  New-Item -ItemType Directory -Path (Split-Path -Parent $IniPath) -Force | Out-Null
+  $lines = New-Object 'System.Collections.Generic.List[string]'
+  if (Test-Path -LiteralPath $IniPath) { $lines.AddRange([string[]][IO.File]::ReadAllLines($IniPath, $enc)) }
+  $idx = $lines.FindIndex([Predicate[string]]{ param($l) $l -like 'LastWebUpdateTime=*' })
+  if ($idx -ge 0) {
+    $lines[$idx] = $line
+  } else {
+    $opt = $lines.FindIndex([Predicate[string]]{ param($l) $l.Trim() -eq '[Options]' })
+    if ($opt -ge 0) { $lines.Insert($opt + 1, $line) } else { $lines.Insert(0, $line); $lines.Insert(0, '[Options]') }
+  }
+  [IO.File]::WriteAllLines($IniPath, $lines.ToArray(), $enc)
+  '@
+  [IO.File]::WriteAllText((Join-Path $ltPkg 'Set-LTspiceStamp.ps1'), $ltStampScript, (New-Object Text.UTF8Encoding $true))
+  $fileName = 'LTspiceLib.db'
+fileType: zip
+powerShellInstallScript: |
+  $ErrorActionPreference = 'Stop'
+  $source = Join-Path $PSScriptRoot 'LTspice'
+  $database = Join-Path $PSScriptRoot 'LTspiceLib.db'
+  $stateDir = Join-Path $env:ProgramData 'Yardstick\LTspiceConfig'
+
+  $targets = @()
+  $roamingTargets = @()
+  $profileList = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+  foreach ($key in Get-ChildItem -LiteralPath $profileList) {
+    if ($key.PSChildName -notlike 'S-1-5-21-*') { continue }
+    $path = [Environment]::ExpandEnvironmentVariables([string]$key.GetValue('ProfileImagePath'))
+    if ($path -and (Test-Path -LiteralPath (Join-Path $path 'AppData\Local'))) {
+      $targets += Join-Path $path 'AppData\Local\LTspice'
+      $roamingTargets += Join-Path $path 'AppData\Roaming\LTspice\LTspice.ini'
+    }
+  }
+  $defaultTarget = Join-Path $env:SystemDrive 'Users\Default\AppData\Local\LTspice'
+  $targets += $defaultTarget
+  $roamingTargets += Join-Path $env:SystemDrive 'Users\Default\AppData\Roaming\LTspice\LTspice.ini'
+
+  foreach ($target in $targets) {
+    try {
+      New-Item -ItemType Directory -Path $target -Force | Out-Null
+      & robocopy.exe $source $target /E /COPY:DAT /DCOPY:DAT /R:2 /W:2 /MT:16 /NFL /NDL /NJH /NJS /NP | Out-Null
+      if ($LASTEXITCODE -ge 8) { throw "robocopy exit code $LASTEXITCODE" }
+      Copy-Item -LiteralPath $database -Destination (Join-Path $target 'LTspiceLib.db') -Force
+    } catch {
+      if ($target -eq $defaultTarget) { throw }
+      Write-Warning "Could not update ${target}: $_"
+    }
+  }
+
+  New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'manifest.txt') -Destination (Join-Path $stateDir 'manifest.txt') -Force
+  $stampScript = Join-Path $stateDir 'Set-LTspiceStamp.ps1'
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Set-LTspiceStamp.ps1') -Destination $stampScript -Force
+
+  # Reset the "last updated" date in each profile's LTspice.ini now, and again at each user's next
+  # logon (Active Setup reruns the stub whenever Version changes, i.e. on every new package).
+  foreach ($ini in $roamingTargets) {
+    try { & $stampScript -IniPath $ini } catch { Write-Warning "Could not update ${ini}: $_" }
+  }
+  $asKey = 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\YardstickLTspiceConfig'
+  New-Item -Path $asKey -Force | Out-Null
+  New-ItemProperty -Path $asKey -Name '(default)' -Value 'LTspice Config' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $asKey -Name 'Version' -Value ('<version>' -replace '\.', ',') -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $asKey -Name 'StubPath' -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$stampScript`"" -PropertyType String -Force | Out-Null
+
+  $arpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LTspiceConfig'
+  New-Item -Path $arpKey -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'DisplayName' -Value 'LTspice Config' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'DisplayVersion' -Value '<version>' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'Publisher' -Value 'Arizona State University' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'NoModify' -Value 1 -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'NoRepair' -Value 1 -PropertyType DWord -Force | Out-Null
+powerShellUninstallScript: |
+  $stateDir = Join-Path $env:ProgramData 'Yardstick\LTspiceConfig'
+  $manifest = Join-Path $stateDir 'manifest.txt'
+
+  $targets = @()
+  $profileList = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+  foreach ($key in Get-ChildItem -LiteralPath $profileList) {
+    if ($key.PSChildName -notlike 'S-1-5-21-*') { continue }
+    $path = [Environment]::ExpandEnvironmentVariables([string]$key.GetValue('ProfileImagePath'))
+    if ($path) { $targets += Join-Path $path 'AppData\Local\LTspice' }
+  }
+  $targets += Join-Path $env:SystemDrive 'Users\Default\AppData\Local\LTspice'
+
+  # Remove only what this package placed, never models users added next to them.
+  if (Test-Path -LiteralPath $manifest) {
+    $entries = [IO.File]::ReadAllLines($manifest)
+    $files = $entries | Where-Object { $_ -and -not $_.EndsWith('\') }
+    $dirs = $entries | Where-Object { $_ -and $_.EndsWith('\') } | Sort-Object { $_.Length } -Descending
+    foreach ($target in $targets) {
+      if (-not (Test-Path -LiteralPath $target)) { continue }
+      foreach ($file in $files) { Remove-Item -LiteralPath (Join-Path $target $file) -Force -ErrorAction SilentlyContinue }
+      Remove-Item -LiteralPath (Join-Path $target 'LTspiceLib.db') -Force -ErrorAction SilentlyContinue
+      foreach ($dir in $dirs) {
+        $full = Join-Path $target $dir
+        if ((Test-Path -LiteralPath $full) -and -not (Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue)) {
+          Remove-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+        }
+      }
+    }
+  }
+
+  Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\YardstickLTspiceConfig' -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $stateDir -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LTspiceConfig' -Recurse -Force -ErrorAction SilentlyContinue
+iconFile: ltspice.png
+id: ltspiceconfig
+displayName: LTSpice Config
+publisher: Arizona State University
+description: Pre-installs the current LTspice component library (models, symbols and examples) in every user profile so LTspice starts without unpacking files and without the library-out-of-date prompt. Requires LTspice.
+detectionType: script
+detectionScript: |
+  $expected = $null
+  if (-not [version]::TryParse('<version>', [ref]$expected)) {
+    Write-Output 'Not Detected'
+    exit 1
+  }
+
+  $props = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LTspiceConfig' -ErrorAction SilentlyContinue
+  $defaultDb = Join-Path $env:SystemDrive 'Users\Default\AppData\Local\LTspice\LTspiceLib.db'
+  $found = $null
+  if ($props -and (Test-Path -LiteralPath $defaultDb) -and
+      [version]::TryParse(([string]$props.DisplayVersion), [ref]$found) -and $found -ge $expected) {
+    Write-Output 'Detected'
+    exit 0
+  }
+  Write-Output 'Not Detected'
+  exit 1
+architecture: x64
+maximumInstallationTimeInMinutes: 30
+installExperience: system
+restartBehavior: suppress
+minOSVersion: W11_24H2
