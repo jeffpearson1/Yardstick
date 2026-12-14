@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "claudecode",
+  "recipePath": "Recipes/claudecode.yaml",
+  "recipeSha256": "c97d1322ffff294f9ac2888decab6fe1d9a10b86e699da976ab1ba48a7889527",
+  "validated": true,
+  "verdict": "Validated",
+  "reason": "",
+  "testedAt": "2026-12-10T15:41:53Z",
+  "studioVersion": "0.15.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "claude.exe",
+    "version": "2.1.341",
+    "sha256": "80D2F1B12BD1934B9F288BED736E910388289075671E373A6DBFD6AE5AA1C806",
+    "signer": "CN=\"Anthropic, PBC\", O=\"Anthropic, PBC\", L=San Francisco, S=California, C=US, SERIALNUMBER=4860621, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.2=Delaware, OID.1.3.6.1.4.1.311.60.2.1.3=US"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "claude.exe v2.1.341 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (file/version: 'C:\\Program Files\\ClaudeCode\\claude.exe' does not exist)"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\install.ps1'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "file/version: 'C:\\Program Files\\ClaudeCode\\claude.exe' version '2.1.341.0' greaterThanOrEqual '2.1.341.0'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\uninstall.ps1'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "file/version: 'C:\\Program Files\\ClaudeCode\\claude.exe' does not exist"
+    },
+    {
+      "name": "Residue",
+      "status": "Pass",
+      "detail": "0 ARP entries and 0 directories remain"
+    }
+  ]
+}

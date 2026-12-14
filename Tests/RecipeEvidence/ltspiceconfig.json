@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "ltspiceconfig",
+  "recipePath": "Recipes/ltspiceconfig.yaml",
+  "recipeSha256": "b8e99f15a2c470d3e5ca4a4b39130b8582194b61ef5036d32e3eea4508e0fbe3",
+  "validated": true,
+  "verdict": "ValidatedWithWarnings",
+  "reason": "",
+  "testedAt": "2026-12-14T22:20:47Z",
+  "studioVersion": "0.15.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "LTspiceLib.db",
+    "version": "2026.12.14",
+    "sha256": "5184099701036B6FEC66E7C662CFB0F252C01ABE8BA8ED6E5C04FF5A0447E87F",
+    "signer": ""
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Warn",
+      "detail": "LTspiceLib.db v2026.12.14 signature=UnknownError"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (script: exit=1 stdout='Not Detected')"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\install.ps1'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=0 stdout='Detected'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\uninstall.ps1'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=1 stdout='Not Detected'"
+    },
+    {
+      "name": "Residue",
+      "status": "Pass",
+      "detail": "0 ARP entries and 0 directories remain"
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "maxonapp",
+  "recipePath": "Recipes/maxonapp.yaml",
+  "recipeSha256": "b22683221766cb7542586096e0bde79a644e9fdef543a1df95cef35d99edf77a",
+  "validated": true,
+  "verdict": "ValidatedWithWarnings",
+  "reason": "",
+  "testedAt": "2026-12-11T15:20:09Z",
+  "studioVersion": "0.15.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "Maxon_App_2027.1.1_Win.exe",
+    "version": "2027.1.1",
+    "sha256": "921F0BE313A8F9BC14222FEF340423A6EE1BB6C335ACE90E5EA317D6757EABB7",
+    "signer": "CN=Maxon Computer GmbH, O=Maxon Computer GmbH, L=Bad Homburg vor der Höhe, S=Hessen, C=DE"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "Maxon_App_2027.1.1_Win.exe v2027.1.1 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (file/version: 'C:\\Program Files\\Maxon\\App Manager\\Maxon.exe' does not exist)"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='Maxon_App_2027.1.1_Win.exe --mode unattended --unattendedmodeui none --elevated 1 --do_not_execute_maxonapp 1'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "file/version: 'C:\\Program Files\\Maxon\\App Manager\\Maxon.exe' version '2027.1.1.0' greaterThanOrEqual '2027.1.1.0'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\uninstall.ps1'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "file/version: 'C:\\Program Files\\Maxon\\App Manager\\Maxon.exe' does not exist"
+    },
+    {
+      "name": "Residue",
+      "status": "Warn",
+      "detail": "3 ARP entries and 1 directories remain"
+    }
+  ]
+}
