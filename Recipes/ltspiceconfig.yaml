@@ -117,8 +117,11 @@ powerShellInstallScript: |
       $roamingTargets += Join-Path $path 'AppData\Roaming\LTspice\LTspice.ini'
     }
   }
-  $targets += Join-Path $env:SystemDrive 'Users\Default\AppData\Local\LTspice'
-  $roamingTargets += Join-Path $env:SystemDrive 'Users\Default\AppData\Roaming\LTspice\LTspice.ini'
+  # The Default profile Windows copies for new users (it may be relocated).
+  $defaultProfile = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty -LiteralPath $profileList -ErrorAction SilentlyContinue).Default)
+  if (-not $defaultProfile) { $defaultProfile = Join-Path $env:SystemDrive 'Users\Default' }
+  $targets += Join-Path $defaultProfile 'AppData\Local\LTspice'
+  $roamingTargets += Join-Path $defaultProfile 'AppData\Roaming\LTspice\LTspice.ini'
 
   # Files and folders the previous package placed that this one no longer ships.
   $newEntries = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'manifest.txt'))
@@ -178,7 +181,7 @@ powerShellInstallScript: |
   New-Item -Path $arpKey -Force | Out-Null
   New-ItemProperty -Path $arpKey -Name 'DisplayName' -Value 'LTspice Config' -PropertyType String -Force | Out-Null
   New-ItemProperty -Path $arpKey -Name 'DisplayVersion' -Value '<version>' -PropertyType String -Force | Out-Null
-  New-ItemProperty -Path $arpKey -Name 'Publisher' -Value 'Arizona State University' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'Publisher' -Value 'scopeTag1' -PropertyType String -Force | Out-Null
   New-ItemProperty -Path $arpKey -Name 'NoModify' -Value 1 -PropertyType DWord -Force | Out-Null
   New-ItemProperty -Path $arpKey -Name 'NoRepair' -Value 1 -PropertyType DWord -Force | Out-Null
 powerShellUninstallScript: |
@@ -192,23 +195,34 @@ powerShellUninstallScript: |
     $path = [Environment]::ExpandEnvironmentVariables([string]$key.GetValue('ProfileImagePath'))
     if ($path) { $targets += Join-Path $path 'AppData\Local\LTspice' }
   }
-  $targets += Join-Path $env:SystemDrive 'Users\Default\AppData\Local\LTspice'
+  $defaultProfile = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty -LiteralPath $profileList -ErrorAction SilentlyContinue).Default)
+  if (-not $defaultProfile) { $defaultProfile = Join-Path $env:SystemDrive 'Users\Default' }
+  $targets += Join-Path $defaultProfile 'AppData\Local\LTspice'
 
-  # Remove only what this package placed, never models users added next to them.
+  # Remove only what this package placed, never models users added next to them. A file that
+  # cannot be deleted (LTspice running) fails the uninstall before the manifest and the detection
+  # marker go, so a retry still knows what to remove.
   if (Test-Path -LiteralPath $manifest) {
     $entries = [IO.File]::ReadAllLines($manifest)
-    $files = $entries | Where-Object { $_ -and -not $_.EndsWith('\') }
+    $files = @($entries | Where-Object { $_ -and -not $_.EndsWith('\') }) + 'LTspiceLib.db'
     $dirs = $entries | Where-Object { $_ -and $_.EndsWith('\') } | Sort-Object { $_.Length } -Descending
+    $failures = @()
     foreach ($target in $targets) {
       if (-not (Test-Path -LiteralPath $target)) { continue }
-      foreach ($file in $files) { Remove-Item -LiteralPath (Join-Path $target $file) -Force -ErrorAction SilentlyContinue }
-      Remove-Item -LiteralPath (Join-Path $target 'LTspiceLib.db') -Force -ErrorAction SilentlyContinue
+      foreach ($file in $files) {
+        $full = Join-Path $target $file
+        if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
+        try { Remove-Item -LiteralPath $full -Force -ErrorAction Stop } catch { $failures += "${full}: $_" }
+      }
       foreach ($dir in $dirs) {
         $full = Join-Path $target $dir
         if ((Test-Path -LiteralPath $full) -and -not (Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue)) {
           Remove-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
         }
       }
+    }
+    if ($failures.Count -gt 0) {
+      throw "Could not remove $($failures.Count) LTspice library file(s):`n$(($failures | Select-Object -First 20) -join "`n")"
     }
   }
 
@@ -218,7 +232,7 @@ powerShellUninstallScript: |
 iconFile: ltspice.png
 id: ltspiceconfig
 displayName: LTSpice Config
-publisher: Arizona State University
+publisher: scopeTag1
 description: Pre-installs the current LTspice component library (models, symbols and examples) in every user profile so LTspice starts without unpacking files and without the library-out-of-date prompt. Requires LTspice.
 detectionType: script
 detectionScript: |
@@ -229,7 +243,9 @@ detectionScript: |
   }
 
   $props = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LTspiceConfig' -ErrorAction SilentlyContinue
-  $defaultDb = Join-Path $env:SystemDrive 'Users\Default\AppData\Local\LTspice\LTspiceLib.db'
+  $defaultProfile = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction SilentlyContinue).Default)
+  if (-not $defaultProfile) { $defaultProfile = Join-Path $env:SystemDrive 'Users\Default' }
+  $defaultDb = Join-Path $defaultProfile 'AppData\Local\LTspice\LTspiceLib.db'
   $found = $null
   if ($props -and (Test-Path -LiteralPath $defaultDb) -and
       [version]::TryParse(([string]$props.DisplayVersion), [ref]$found) -and $found -ge $expected) {

@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "recipeId": "ltspiceconfig",
   "recipePath": "Recipes/ltspiceconfig.yaml",
-  "recipeSha256": "d446cefdc3cc02e0ee01a93ef04bc8cee6796bdc4cf6c8f2627e87727821a24b",
+  "recipeSha256": "b8e99f15a2c470d3e5ca4a4b39130b8582194b61ef5036d32e3eea4508e0fbe3",
   "validated": true,
   "verdict": "ValidatedWithWarnings",
   "reason": "",
-  "testedAt": "2026-12-14T18:51:47Z",
+  "testedAt": "2026-12-14T22:20:47Z",
   "studioVersion": "0.15.0",
   "installExperience": "system",
   "installer": {
