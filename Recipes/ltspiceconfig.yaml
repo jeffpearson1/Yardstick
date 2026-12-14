@@ -1,0 +1,262 @@
+# Pre-installs the current LTspice component library (models, symbols, examples) so a fresh
+# profile never unpacks 16k files on first launch and never shows the "last updated N days ago"
+# prompt. LTspice keeps the library as LTspiceLib.db plus an unpacked tree in
+# %LOCALAPPDATA%\LTspice, and compares the .db's size and checksums with the vendor manifest
+# (fieldsync_26/release.log.gz). This package places the current .db and the unpacked tree in every
+# existing profile and the Default profile.
+#
+# The vendor publishes no version for the library, so the package version is the Last-Modified date
+# of LTspiceLib.db.gz. The .db is a SQLite file whose rows are qCompress blobs; the tree is
+# expanded at packaging time by Expand-LTspiceLibrary (Modules/Custom/LTspiceLibrary.psm1) and every
+# file is checked against the row's size and CRC-32. Upgrades remove package-owned files the new
+# library no longer ships, and a profile that cannot be updated fails the install. The LTspice app
+# itself is the Intune dependency: add "LTspice" as a dependency of this app in Intune (Yardstick
+# carries it over to each new version).
+url: https://LTspice.analog.com/fieldsync_26/LTspiceLib.db.gz
+urlRedirects: false
+preDownloadScript: |
+  # Yardstick imports Modules\Custom on each run; the recipe test harness does not. This script
+  # runs from the Yardstick root in both.
+  if (-not (Get-Command Expand-LTspiceLibrary -ErrorAction SilentlyContinue)) {
+    Import-Module .\Modules\Custom\LTspiceLibrary.psm1 -Global -ErrorAction Stop
+  }
+  $ltLibBase = 'https://LTspice.analog.com/fieldsync_26'
+  $url = "$ltLibBase/LTspiceLib.db.gz"
+  $fileName = 'LTspiceLib.db.gz'
+
+  # Release manifest: "<db bytes> <gz bytes> <4 checksum words> <flags> .\LTspiceLib.db"
+  $ltManifestGz = Join-Path $Temp 'ltspice-release.log.gz'
+  Invoke-WebRequest -Uri "$ltLibBase/release.log.gz" -OutFile $ltManifestGz -UseBasicParsing -ErrorAction Stop
+  $ltIn = [IO.File]::OpenRead($ltManifestGz)
+  try {
+    $ltZip = New-Object IO.Compression.GZipStream($ltIn, [IO.Compression.CompressionMode]::Decompress)
+    $ltReader = New-Object IO.StreamReader($ltZip)
+    $ltManifest = $ltReader.ReadToEnd()
+  } finally { $ltIn.Dispose() }
+  Remove-Item -LiteralPath $ltManifestGz -Force -ErrorAction SilentlyContinue
+  if ($ltManifest -notmatch '(?m)^\s*(\d+)\s+(\d+)\s+(?:[0-9A-Fa-f]{8}\s+){4}\d+\s+\.\\LTspiceLib\.db\s*$') {
+    throw 'release.log lists no LTspiceLib.db entry in the expected format.'
+  }
+  $ltDbSize = [int64]$Matches[1]
+  $ltGzSize = [int64]$Matches[2]
+
+  $ltHead = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -ErrorAction Stop
+  if ([int64]@($ltHead.Headers['Content-Length'])[0] -ne $ltGzSize) {
+    throw "LTspiceLib.db.gz size does not match release.log ($ltGzSize bytes); the vendor may be mid-publish."
+  }
+  $ltStamp = [datetime]::MinValue
+  $ltModified = [string]@($ltHead.Headers['Last-Modified'])[0]
+  if (-not [datetime]::TryParse($ltModified, [ref]$ltStamp)) { throw "Could not parse the Last-Modified header '$ltModified'." }
+  $ltStamp = $ltStamp.ToUniversalTime()
+  $version = '{0}.{1}.{2}' -f $ltStamp.Year, $ltStamp.Month, $ltStamp.Day
+
+  # Library rows are versioned by the LTspice release (major*1000000 + minor*1000 + patch).
+  $ltUpdates = (Invoke-WebRequest -Uri 'https://LTspice.analog.com/download/updates.txt' -UseBasicParsing -ErrorAction Stop).Content
+  if ($ltUpdates -notmatch '(?m)^\s*ProductVersion\s*=\s*(\d+)\.(\d+)\.(\d+)') { throw 'updates.txt lists no ProductVersion.' }
+  $ltAppNumber = [int64]$Matches[1] * 1000000 + [int64]$Matches[2] * 1000 + [int64]$Matches[3]
+postDownloadScript: |
+  $ltPkg = "$BuildSpace\$id\$version"
+  $ltGzPath = Join-Path $ltPkg 'LTspiceLib.db.gz'
+  $ltDbPath = Join-Path $ltPkg 'LTspiceLib.db'
+
+  $ltIn = [IO.File]::OpenRead($ltGzPath)
+  try {
+    $ltZip = New-Object IO.Compression.GZipStream($ltIn, [IO.Compression.CompressionMode]::Decompress)
+    $ltOut = [IO.File]::Create($ltDbPath)
+    try { $ltZip.CopyTo($ltOut) } finally { $ltOut.Dispose() }
+  } finally { $ltIn.Dispose() }
+  Remove-Item -LiteralPath $ltGzPath -Force
+  if ((Get-Item -LiteralPath $ltDbPath).Length -ne $ltDbSize) {
+    throw "Unpacked LTspiceLib.db is not the $ltDbSize bytes release.log lists."
+  }
+
+  $ltEntries = @(Expand-LTspiceLibrary -DatabasePath $ltDbPath -Destination (Join-Path $ltPkg 'LTspice') -LTspiceVersion $ltAppNumber)
+  if (@($ltEntries | Where-Object { $_ -like 'lib\*' -and $_ -notlike '*\' }).Count -lt 1000) {
+    throw 'The unpacked LTspice library holds far fewer model files than expected.'
+  }
+  [IO.File]::WriteAllLines((Join-Path $ltPkg 'manifest.txt'), [string[]]$ltEntries)
+
+  # LTspice shows "The last time your installation was updated was N days ago" from
+  # [Options] LastWebUpdateTime (Unix seconds) in %APPDATA%\LTspice\LTspice.ini. This helper sets only
+  # that key and leaves every other user setting alone.
+  $ltStampScript = @'
+  param([string]$IniPath = (Join-Path $env:APPDATA 'LTspice\LTspice.ini'))
+  $ErrorActionPreference = 'Stop'
+  $enc = [Text.Encoding]::GetEncoding(1252)
+  $line = 'LastWebUpdateTime=' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  New-Item -ItemType Directory -Path (Split-Path -Parent $IniPath) -Force | Out-Null
+  $lines = New-Object 'System.Collections.Generic.List[string]'
+  if (Test-Path -LiteralPath $IniPath) { $lines.AddRange([string[]][IO.File]::ReadAllLines($IniPath, $enc)) }
+  $idx = $lines.FindIndex([Predicate[string]]{ param($l) $l -like 'LastWebUpdateTime=*' })
+  if ($idx -ge 0) {
+    $lines[$idx] = $line
+  } else {
+    $opt = $lines.FindIndex([Predicate[string]]{ param($l) $l.Trim() -eq '[Options]' })
+    if ($opt -ge 0) { $lines.Insert($opt + 1, $line) } else { $lines.Insert(0, $line); $lines.Insert(0, '[Options]') }
+  }
+  [IO.File]::WriteAllLines($IniPath, $lines.ToArray(), $enc)
+  '@
+  [IO.File]::WriteAllText((Join-Path $ltPkg 'Set-LTspiceStamp.ps1'), $ltStampScript, (New-Object Text.UTF8Encoding $true))
+  $fileName = 'LTspiceLib.db'
+fileType: zip
+powerShellInstallScript: |
+  $ErrorActionPreference = 'Stop'
+  $source = Join-Path $PSScriptRoot 'LTspice'
+  $database = Join-Path $PSScriptRoot 'LTspiceLib.db'
+  $stateDir = Join-Path $env:ProgramData 'Yardstick\LTspiceConfig'
+
+  $targets = @()
+  $roamingTargets = @()
+  $profileList = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+  foreach ($key in Get-ChildItem -LiteralPath $profileList) {
+    # Local and domain accounts (S-1-5-21) and Entra ID accounts (S-1-12-1).
+    if ($key.PSChildName -notlike 'S-1-5-21-*' -and $key.PSChildName -notlike 'S-1-12-1-*') { continue }
+    $path = [Environment]::ExpandEnvironmentVariables([string]$key.GetValue('ProfileImagePath'))
+    if ($path -and (Test-Path -LiteralPath (Join-Path $path 'AppData\Local'))) {
+      $targets += Join-Path $path 'AppData\Local\LTspice'
+      $roamingTargets += Join-Path $path 'AppData\Roaming\LTspice\LTspice.ini'
+    }
+  }
+  # The Default profile Windows copies for new users (it may be relocated).
+  $defaultProfile = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty -LiteralPath $profileList -ErrorAction SilentlyContinue).Default)
+  if (-not $defaultProfile) { $defaultProfile = Join-Path $env:SystemDrive 'Users\Default' }
+  $targets += Join-Path $defaultProfile 'AppData\Local\LTspice'
+  $roamingTargets += Join-Path $defaultProfile 'AppData\Roaming\LTspice\LTspice.ini'
+
+  # Files and folders the previous package placed that this one no longer ships.
+  $newEntries = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'manifest.txt'))
+  $oldManifest = Join-Path $stateDir 'manifest.txt'
+  $obsolete = @()
+  if (Test-Path -LiteralPath $oldManifest) {
+    $keep = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $newEntries) { [void]$keep.Add($entry) }
+    $obsolete = @([IO.File]::ReadAllLines($oldManifest) | Where-Object { $_ -and -not $keep.Contains($_) })
+  }
+  $obsoleteFiles = @($obsolete | Where-Object { -not $_.EndsWith('\') })
+  $obsoleteDirs = @($obsolete | Where-Object { $_.EndsWith('\') } | Sort-Object { $_.Length } -Descending)
+
+  # Every profile must be updated: the manifest, Active Setup and ARP marker below record success.
+  $failures = @()
+  foreach ($target in $targets) {
+    try {
+      foreach ($file in $obsoleteFiles) {
+        $full = Join-Path $target $file
+        if (Test-Path -LiteralPath $full -PathType Leaf) { Remove-Item -LiteralPath $full -Force }
+      }
+      foreach ($dir in $obsoleteDirs) {
+        $full = Join-Path $target $dir
+        if ((Test-Path -LiteralPath $full -PathType Container) -and -not (Get-ChildItem -LiteralPath $full -Force)) {
+          Remove-Item -LiteralPath $full -Force
+        }
+      }
+      New-Item -ItemType Directory -Path $target -Force | Out-Null
+      & robocopy.exe $source $target /E /COPY:DAT /DCOPY:DAT /R:2 /W:2 /MT:16 /NFL /NDL /NJH /NJS /NP | Out-Null
+      if ($LASTEXITCODE -ge 8) { throw "robocopy exit code $LASTEXITCODE" }
+      Copy-Item -LiteralPath $database -Destination (Join-Path $target 'LTspiceLib.db') -Force
+    } catch {
+      $failures += "${target}: $_"
+    }
+  }
+  if ($failures.Count -gt 0) {
+    throw "Could not update $($failures.Count) LTspice folder(s):`n$($failures -join "`n")"
+  }
+
+  New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'manifest.txt') -Destination $oldManifest -Force
+  $stampScript = Join-Path $stateDir 'Set-LTspiceStamp.ps1'
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Set-LTspiceStamp.ps1') -Destination $stampScript -Force
+
+  # Reset the "last updated" date in each profile's LTspice.ini now, and again at each user's next
+  # logon (Active Setup reruns the stub whenever Version changes, i.e. on every new package).
+  foreach ($ini in $roamingTargets) {
+    try { & $stampScript -IniPath $ini } catch { Write-Warning "Could not update ${ini}: $_" }
+  }
+  $asKey = 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\YardstickLTspiceConfig'
+  New-Item -Path $asKey -Force | Out-Null
+  New-ItemProperty -Path $asKey -Name '(default)' -Value 'LTspice Config' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $asKey -Name 'Version' -Value ('<version>' -replace '\.', ',') -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $asKey -Name 'StubPath' -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$stampScript`"" -PropertyType String -Force | Out-Null
+
+  $arpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LTspiceConfig'
+  New-Item -Path $arpKey -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'DisplayName' -Value 'LTspice Config' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'DisplayVersion' -Value '<version>' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'Publisher' -Value 'scopeTag1' -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'NoModify' -Value 1 -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $arpKey -Name 'NoRepair' -Value 1 -PropertyType DWord -Force | Out-Null
+powerShellUninstallScript: |
+  $stateDir = Join-Path $env:ProgramData 'Yardstick\LTspiceConfig'
+  $manifest = Join-Path $stateDir 'manifest.txt'
+
+  $targets = @()
+  $profileList = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+  foreach ($key in Get-ChildItem -LiteralPath $profileList) {
+    if ($key.PSChildName -notlike 'S-1-5-21-*' -and $key.PSChildName -notlike 'S-1-12-1-*') { continue }
+    $path = [Environment]::ExpandEnvironmentVariables([string]$key.GetValue('ProfileImagePath'))
+    if ($path) { $targets += Join-Path $path 'AppData\Local\LTspice' }
+  }
+  $defaultProfile = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty -LiteralPath $profileList -ErrorAction SilentlyContinue).Default)
+  if (-not $defaultProfile) { $defaultProfile = Join-Path $env:SystemDrive 'Users\Default' }
+  $targets += Join-Path $defaultProfile 'AppData\Local\LTspice'
+
+  # Remove only what this package placed, never models users added next to them. A file that
+  # cannot be deleted (LTspice running) fails the uninstall before the manifest and the detection
+  # marker go, so a retry still knows what to remove.
+  if (Test-Path -LiteralPath $manifest) {
+    $entries = [IO.File]::ReadAllLines($manifest)
+    $files = @($entries | Where-Object { $_ -and -not $_.EndsWith('\') }) + 'LTspiceLib.db'
+    $dirs = $entries | Where-Object { $_ -and $_.EndsWith('\') } | Sort-Object { $_.Length } -Descending
+    $failures = @()
+    foreach ($target in $targets) {
+      if (-not (Test-Path -LiteralPath $target)) { continue }
+      foreach ($file in $files) {
+        $full = Join-Path $target $file
+        if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
+        try { Remove-Item -LiteralPath $full -Force -ErrorAction Stop } catch { $failures += "${full}: $_" }
+      }
+      foreach ($dir in $dirs) {
+        $full = Join-Path $target $dir
+        if ((Test-Path -LiteralPath $full) -and -not (Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue)) {
+          Remove-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+        }
+      }
+    }
+    if ($failures.Count -gt 0) {
+      throw "Could not remove $($failures.Count) LTspice library file(s):`n$(($failures | Select-Object -First 20) -join "`n")"
+    }
+  }
+
+  Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\YardstickLTspiceConfig' -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $stateDir -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LTspiceConfig' -Recurse -Force -ErrorAction SilentlyContinue
+iconFile: ltspice.png
+id: ltspiceconfig
+displayName: LTSpice Config
+publisher: scopeTag1
+description: Pre-installs the current LTspice component library (models, symbols and examples) in every user profile so LTspice starts without unpacking files and without the library-out-of-date prompt. Requires LTspice.
+detectionType: script
+detectionScript: |
+  $expected = $null
+  if (-not [version]::TryParse('<version>', [ref]$expected)) {
+    Write-Output 'Not Detected'
+    exit 1
+  }
+
+  $props = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LTspiceConfig' -ErrorAction SilentlyContinue
+  $defaultProfile = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction SilentlyContinue).Default)
+  if (-not $defaultProfile) { $defaultProfile = Join-Path $env:SystemDrive 'Users\Default' }
+  $defaultDb = Join-Path $defaultProfile 'AppData\Local\LTspice\LTspiceLib.db'
+  $found = $null
+  if ($props -and (Test-Path -LiteralPath $defaultDb) -and
+      [version]::TryParse(([string]$props.DisplayVersion), [ref]$found) -and $found -ge $expected) {
+    Write-Output 'Detected'
+    exit 0
+  }
+  Write-Output 'Not Detected'
+  exit 1
+architecture: x64
+maximumInstallationTimeInMinutes: 30
+numVersionsToKeep: 2
+installExperience: system
+restartBehavior: suppress
+minOSVersion: W11_24H2
