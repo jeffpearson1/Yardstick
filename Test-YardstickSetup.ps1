@@ -525,6 +525,34 @@ if (Test-Path -LiteralPath $toolPath -PathType Leaf) {
     Add-Check 'IntuneWinAppUtil' Info 'IntuneWinAppUtil.exe will be downloaded on the first run.'
 }
 
+# Build tools the recipes declare (buildTools). Only looked for: a missing one is
+# downloaded the first time a recipe that needs it runs.
+try {
+    $declaredTools = @(Get-YardstickRecipeBuildTool -RecipesPath $recipeSearchPaths)
+} catch {
+    $declaredTools = @()
+    Add-Check 'Build tools' Warn "Could not read which build tools the recipes need: $($_.Exception.Message)"
+}
+$knownTools = @(Get-YardstickBuildToolName)
+foreach ($declared in $declaredTools) {
+    $check = "Build tool $($declared.Name)"
+    $users = $declared.Recipes -join ', '
+    if ($declared.Name -notin $knownTools) {
+        Add-Check $check Fail "Unknown build tool, used by $users. Known build tools: $($knownTools -join ', ')."
+        continue
+    }
+    try {
+        $toolPath = Get-YardstickBuildTool -Name $declared.Name -ToolsPath $prefs.Tools -NoDownload
+        Add-Check $check OK "$toolPath (used by $users)"
+    } catch {
+        if ($_.Exception.Message -match 'was not found') {
+            Add-Check $check Info "Not on this machine. Yardstick downloads its pinned copy into Tools the first time one of these recipes runs: $users."
+        } else {
+            Add-Check $check Fail $_.Exception.Message
+        }
+    }
+}
+
 #endregion
 
 

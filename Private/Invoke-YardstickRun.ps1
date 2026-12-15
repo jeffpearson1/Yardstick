@@ -1249,6 +1249,9 @@ function Set-ScriptVariables {
     $Script:ManualDownload = if ($null -ne $Parameters.manualDownload) { [bool]$Parameters.manualDownload } else { $false }
     $Script:ManualDownloadFolder = if ($Parameters.manualDownloadFolder) { $Parameters.manualDownloadFolder } else { $Parameters.id }
 
+    # Tools the recipe needs on the build machine, such as 7zip (see Get-YardstickBuildTool).
+    $Script:BuildTools = @($Parameters.buildTools | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+
     # Days to wait between runs, for vendors that throttle repeated requests.
     $Script:MinRunInterval = if ($null -ne $Parameters.minRunInterval) { [int]$Parameters.minRunInterval } else { 0 }
 
@@ -2047,6 +2050,30 @@ while ($RecipePass.Count -gt 0) {
                     -ErrorMessage "Not checked: Intune did not answer $($IntuneBreaker.Consecutive) version lookups in a row. Nothing was changed in Intune; Yardstick tries Intune again at $($IntuneBreaker.OpenUntil.ToString('HH:mm:ss')), and the next run picks this recipe up." `
                     -FailureStage "Intune Lookup"
                 continue
+            }
+
+            # Get the build tools the recipe declares now, downloading Yardstick's pinned
+            # copy into Tools if the machine has none. A tool that cannot be had fails
+            # the recipe before it contacts the vendor, with a message that names the
+            # machine rather than the recipe, and before the run is recorded, so a
+            # throttled vendor's interval is not used up.
+            if ($Script:BuildTools.Count -gt 0) {
+                Set-YardstickWatchdogStage -Stage 'Build Tools'
+                $buildToolProblem = $null
+                foreach ($buildTool in $Script:BuildTools) {
+                    try {
+                        $buildToolPath = Get-YardstickBuildTool -Name $buildTool -ToolsPath $Tools
+                        Write-Log "Build tool ${buildTool}: $buildToolPath" -Level Detail
+                    } catch {
+                        $buildToolProblem = $_.Exception.Message
+                        break
+                    }
+                }
+                if ($buildToolProblem) {
+                    Add-FailedApplication -ApplicationId $AppId_Processing -DisplayName $CurrentDisplayName -Version "Unknown" `
+                        -ErrorMessage $buildToolProblem -FailureStage "Build Tools"
+                    continue
+                }
             }
 
             if ($Script:MinRunInterval -gt 0 -and -not $IsDeferredReplay) {

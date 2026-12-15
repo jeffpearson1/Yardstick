@@ -184,7 +184,7 @@ function Get-YardstickLogContext {
 # The stages the runner passes to Add-FailedApplication, which logs
 # "<stage> failed: <message>" at Error.
 $script:FailureStages = @(
-    'Configuration', 'Recipe Validation', 'Manual Drop', 'Pre-Download Script',
+    'Configuration', 'Recipe Validation', 'Manual Drop', 'Build Tools', 'Pre-Download Script',
     'Version Validation', 'Download', 'Download Script', 'Post-Download Script',
     'MSI Product Code Retrieval', 'Placeholder Replacement', 'Intune Upload',
     'Intune Lookup', 'Post-Upload Maintenance', 'Duplicate Versions',
@@ -293,6 +293,7 @@ function Get-YardstickFailureStage {
     switch -Regex ($ErrorMessage) {
         'Unable to open parameters file|Failed to resolve base recipe' { return 'Configuration' }
         'Recipe validation failed|schema'                              { return 'Recipe Validation' }
+        '^Build machine:'                                              { return 'Build Tools' }
         'pre-download PowerShell script'                               { return 'Pre-Download Script' }
         # Ahead of the 'version' row, which would otherwise claim these. An upload
         # that could not be finished changed Intune; a failed lookup did not.

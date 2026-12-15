@@ -205,6 +205,7 @@ Describe "Get-YardstickFailureStage" {
     It "maps old-format messages to their stage" {
         Get-YardstickFailureStage -ErrorMessage 'Error downloading file: 404' | Should -Be 'Download'
         Get-YardstickFailureStage -ErrorMessage 'Failed to upload application to Intune: 500' | Should -Be 'Intune Upload'
+        Get-YardstickFailureStage -ErrorMessage 'Build machine: 7-Zip is not installed, and Yardstick could not download it' | Should -Be 'Build Tools'
         Get-YardstickFailureStage -ErrorMessage 'Something else' | Should -Be 'Processing'
     }
 

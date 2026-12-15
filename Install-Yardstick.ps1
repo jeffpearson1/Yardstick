@@ -691,6 +691,23 @@ function Invoke-PrerequisitesStep {
         Write-YardstickSetupStatus "Could not get IntuneWinAppUtil.exe: $($_.Exception.Message) Yardstick will try again on its first run." -Level Warn
     }
 
+    # Build tools the recipes declare (buildTools), such as 7-Zip. A machine without
+    # one gets Yardstick's pinned copy in Tools now rather than in the middle of a run.
+    $declaredTools = @()
+    try {
+        $declaredTools = @(Get-YardstickRecipeBuildTool -RecipesPath @(Get-YardstickRecipeSearchPath -Preferences $prefs -ProjectRoot $Root))
+    } catch {
+        Write-YardstickSetupStatus "Could not read which build tools the recipes need: $($_.Exception.Message)" -Level Warn
+    }
+    foreach ($declared in $declaredTools) {
+        try {
+            $toolPath = Get-YardstickBuildTool -Name $declared.Name -ToolsPath $prefs.Tools
+            Write-YardstickSetupStatus "Build tool $($declared.Name) is ready ($toolPath)." -Level OK
+        } catch {
+            Write-YardstickSetupStatus "$($_.Exception.Message) Recipes that need it ($($declared.Recipes -join ', ')) will fail until it is fixed." -Level Warn
+        }
+    }
+
     $check = Test-Prerequisites -ToolsPath $prefs.Tools
     foreach ($e in $check.Errors) { Write-YardstickSetupStatus $e -Level Fail }
     foreach ($w in $check.Warnings | Where-Object { $_ -notmatch 'Optional PowerShell module' }) { Write-YardstickSetupStatus $w -Level Warn }

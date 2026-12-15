@@ -177,6 +177,210 @@ function Get-YardstickOptionalModule {
 
 
 
+# Build tools a recipe can list in buildTools. Each entry names the executable
+# recipes call, where an installed copy usually lives, and a pinned release that
+# Yardstick downloads into Tools\<Folder>\<Version> when the machine has no copy.
+# Files come from the publisher's own GitHub releases and are checked against the
+# SHA-256 values pinned here; Unpack turns the downloads into the tool's folder.
+# To move to a newer release, change Version, the URIs and every hash together.
+$Script:YardstickBuildTools = [ordered]@{
+    '7zip' = [pscustomobject]@{
+        DisplayName      = '7-Zip'
+        Executable       = '7z.exe'
+        Folder           = '7-Zip'
+        Installed        = @('%ProgramFiles%\7-Zip\7z.exe', '%ProgramFiles(x86)%\7-Zip\7z.exe')
+        Version          = '26.06'
+        Downloads        = @(
+            @{ File = '7zr.exe'; Uri = 'https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe'; Sha256 = 'E80DB2DAD715A6C5ADABE292D31ED54E11F4E9B99CA349827B50573B175891BC' }
+            @{ File = '7z2606-x64.exe'; Uri = 'https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe'; Sha256 = '9B697F65ECC2D9B0152F5EE96D72DDE522A7827690349D9307935DACF40F42EC' }
+        )
+        ExecutableSha256 = 'DC0493429FE28136FCB177A0E77C9875CBB3B0BFF5F2F8EEBA4DF302E98CEF76'
+        # The x64 setup is a 7z self-extracting archive, so the standalone 7zr.exe
+        # unpacks it to the full 7z.exe and 7z.dll (which reads NSIS, MSI, CAB and
+        # the rest) without running setup or touching the registry.
+        Unpack           = {
+            param([string]$Work, [string]$Destination)
+            $output = & (Join-Path $Work '7zr.exe') x (Join-Path $Work '7z2606-x64.exe') "-o$Destination" -y 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "7zr.exe could not unpack 7z2606-x64.exe (exit $LASTEXITCODE): $($output -join ' ')" }
+        }
+    }
+}
+
+
+function Get-YardstickBuildToolName {
+    <#
+    .SYNOPSIS
+    Returns the names a recipe can list in buildTools, such as 7zip.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    @($Script:YardstickBuildTools.Keys)
+}
+
+
+function Get-YardstickBuildTool {
+    <#
+    .SYNOPSIS
+    Returns the path of a build tool a recipe needs, such as 7-Zip's 7z.exe,
+    downloading Yardstick's pinned copy into Tools when the machine has none.
+
+    .DESCRIPTION
+    Looks in this order: Yardstick's own copy (Tools\<Folder>\<Version>, checked
+    against its pinned SHA-256), the executable directly in Tools, the usual
+    install folders, then PATH. When none is found and -NoDownload is not set, it
+    downloads the pinned release from the publisher, checks every file's SHA-256,
+    unpacks it into Tools\<Folder>\<Version> and returns that copy. Nothing is
+    installed and nothing outside Tools changes.
+
+    Throws when the tool cannot be found or fetched. The message starts with
+    "Build machine:", because the machine needs fixing, not the recipe.
+
+    .PARAMETER Name
+    A name from Get-YardstickBuildToolName, such as 7zip. Case-insensitive.
+
+    .PARAMETER ToolsPath
+    The Tools folder. Recipes pass $Tools, which a run and the recipe test
+    harness both set.
+
+    .PARAMETER NoDownload
+    Only look for an existing copy; throw instead of downloading one.
+
+    .EXAMPLE
+    $sevenZip = Get-YardstickBuildTool 7zip -ToolsPath $Tools
+    & $sevenZip x -tnsis $fileName "-o$extractDir" -y
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory, Position = 0)][string]$Name,
+        [string]$ToolsPath = (Join-Path (Split-Path $PSScriptRoot -Parent) 'Tools'),
+        [switch]$NoDownload
+    )
+
+    $tool = $Script:YardstickBuildTools[$Name]
+    if (-not $tool) {
+        throw "Unknown build tool '$Name'. Known build tools: $((Get-YardstickBuildToolName) -join ', ')."
+    }
+
+    $own = Join-Path $ToolsPath (Join-Path $tool.Folder (Join-Path $tool.Version $tool.Executable))
+    if (Test-Path -LiteralPath $own -PathType Leaf) {
+        if ((Get-FileHash -LiteralPath $own -Algorithm SHA256).Hash -ne $tool.ExecutableSha256) {
+            throw "Build machine: '$own' does not match the pinned $($tool.DisplayName) $($tool.Version) release. Delete '$(Split-Path $own -Parent)' and Yardstick downloads it again."
+        }
+        return $own
+    }
+
+    $candidates = @(Join-Path $ToolsPath $tool.Executable) + @($tool.Installed | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) })
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    $onPath = Get-Command $tool.Executable -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($onPath) { return $onPath.Source }
+
+    if ($NoDownload) {
+        throw "Build machine: $($tool.DisplayName) ($($tool.Executable)) was not found in '$ToolsPath', the usual install folders or PATH."
+    }
+    try {
+        return Install-YardstickBuildToolCopy -Tool $tool -ToolsPath $ToolsPath
+    } catch {
+        throw "Build machine: $($tool.DisplayName) is not installed, and Yardstick could not download its pinned copy into '$ToolsPath': $($_.Exception.Message)"
+    }
+}
+
+
+function Install-YardstickBuildToolCopy {
+    <#
+    .SYNOPSIS
+    Downloads a build tool's pinned release, checks it and unpacks it into
+    Tools\<Folder>\<Version>. Used by Get-YardstickBuildTool.
+
+    .DESCRIPTION
+    Works in a private folder next to the destination and moves the result into
+    place in one step, so a run that stops half way, or two runs at once, never
+    leave a partial copy where Get-YardstickBuildTool would use it.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][psobject]$Tool,
+        [Parameter(Mandatory)][string]$ToolsPath
+    )
+
+    $root = Join-Path $ToolsPath $Tool.Folder
+    $final = Join-Path $root $Tool.Version
+    $work = Join-Path $root ".$($Tool.Version)-$([guid]::NewGuid().ToString('N')).partial"
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    try {
+        Write-Log "No copy of $($Tool.DisplayName) on this machine; downloading the pinned $($Tool.Version) release into '$final'."
+        foreach ($download in $Tool.Downloads) {
+            $path = Join-Path $work $download.File
+            # Timeouts explicitly: module session state does not inherit the runner's
+            # PSDefaultParameterValues (see Resolve-YardstickIntuneWinAppUtil).
+            Invoke-WebRequest -Uri $download.Uri -OutFile $path -UseBasicParsing -TimeoutSec 120 -OperationTimeoutSeconds 120 -ErrorAction Stop
+            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            if ($hash -ne $download.Sha256) {
+                throw "$($download.File) from $($download.Uri) failed SHA-256 validation (expected $($download.Sha256), got $hash)."
+            }
+        }
+        $unpacked = Join-Path $work 'files'
+        & $Tool.Unpack $work $unpacked
+        $exe = Join-Path $unpacked $Tool.Executable
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            throw "The unpacked release has no $($Tool.Executable)."
+        }
+        if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $Tool.ExecutableSha256) {
+            throw "The unpacked $($Tool.Executable) does not match its pinned SHA-256."
+        }
+        try {
+            [IO.Directory]::Move($unpacked, $final)
+        } catch {
+            # Another run finished first; use its copy if it is complete.
+            if (-not (Test-Path -LiteralPath (Join-Path $final $Tool.Executable) -PathType Leaf)) { throw }
+        }
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Log "Downloaded $($Tool.DisplayName) $($Tool.Version) to '$final'."
+    Join-Path $final $Tool.Executable
+}
+
+
+function Get-YardstickRecipeBuildTool {
+    <#
+    .SYNOPSIS
+    Lists the build tools the recipes declare in buildTools, with the recipes
+    that need each one.
+
+    .DESCRIPTION
+    Reads only recipes whose text mentions buildTools, so it is quick on a full
+    recipes folder. A recipe that cannot be parsed is skipped; the schema check
+    reports it. Returns one object per tool: Name and Recipes (file names).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string[]]$RecipesPath)
+
+    $byTool = [ordered]@{}
+    foreach ($file in @(Get-YardstickRecipeFile -RecipesPath $RecipesPath)) {
+        if (-not (Select-String -LiteralPath $file.FullName -Pattern '^buildTools\s*:' -Quiet)) { continue }
+        try {
+            $recipe = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Yaml
+        } catch {
+            continue
+        }
+        foreach ($name in @($recipe['buildTools'])) {
+            if ([string]::IsNullOrWhiteSpace([string]$name)) { continue }
+            $key = ([string]$name).ToLowerInvariant()
+            if (-not $byTool.Contains($key)) { $byTool[$key] = [System.Collections.Generic.List[string]]::new() }
+            $byTool[$key].Add($file.BaseName)
+        }
+    }
+    foreach ($key in $byTool.Keys) {
+        [pscustomobject]@{ Name = $key; Recipes = [string[]]$byTool[$key] }
+    }
+}
+
+
 function Format-YardstickErrorRecord {
     <#
     .SYNOPSIS
@@ -5918,6 +6122,21 @@ function Test-RecipeSchema {
         }
     }
 
+    # buildTools lists what the recipe needs on the build machine (see Get-YardstickBuildTool).
+    if ($Recipe.ContainsKey('buildTools') -and $null -ne $Recipe['buildTools']) {
+        $declaredTools = $Recipe['buildTools']
+        if ($declaredTools -is [string] -or $declaredTools -is [System.Collections.IDictionary] -or $declaredTools -isnot [System.Collections.IEnumerable]) {
+            $errors.Add("Field 'buildTools' must be a list of build tool names, such as [7zip]")
+        } else {
+            $knownTools = @(Get-YardstickBuildToolName)
+            foreach ($toolName in $declaredTools) {
+                if ([string]$toolName -notin $knownTools) {
+                    $errors.Add("Unknown build tool '$toolName' in 'buildTools'. Known build tools: $($knownTools -join ', ')")
+                }
+            }
+        }
+    }
+
     # Unknown field warnings (case-insensitive)
     $knownFields = @(
         'url', 'urlRedirects', 'id', 'version', 'fileDetectionVersion', 'displayName',
@@ -5940,7 +6159,7 @@ function Test-RecipeSchema {
         'dependentLinkUpdateRetryCount', 'dependentLinkUpdateRetryDelaySeconds',
         'dependentLinkUpdateTimeoutSeconds',
         'supersedence', 'uninstallPreviousVersion', 'autoUpdateOnAssignment', 'autoUpdate',
-        'groupSkipAutoUpdates', 'categories', 'featured',
+        'groupSkipAutoUpdates', 'categories', 'featured', 'buildTools',
         'base'
     )
     $knownFieldsLower = $knownFields | ForEach-Object { $_.ToLower() }
