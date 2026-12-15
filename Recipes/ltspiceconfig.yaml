@@ -15,11 +15,6 @@
 url: https://LTspice.analog.com/fieldsync_26/LTspiceLib.db.gz
 urlRedirects: false
 preDownloadScript: |
-  # Yardstick imports Modules\Custom on each run; the recipe test harness does not. This script
-  # runs from the Yardstick root in both.
-  if (-not (Get-Command Expand-LTspiceLibrary -ErrorAction SilentlyContinue)) {
-    Import-Module .\Modules\Custom\LTspiceLibrary.psm1 -Global -ErrorAction Stop
-  }
   $ltLibBase = 'https://LTspice.analog.com/fieldsync_26'
   $url = "$ltLibBase/LTspiceLib.db.gz"
   $fileName = 'LTspiceLib.db.gz'
