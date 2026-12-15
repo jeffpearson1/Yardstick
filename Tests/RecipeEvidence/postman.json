@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "postman",
+  "recipePath": "Recipes/postman.yaml",
+  "recipeSha256": "eee61455f5a9dea0ebc87b2114c7573cfefa8278cb64b148fba0c5f01fb7bba5",
+  "validated": true,
+  "verdict": "ValidatedWithWarnings",
+  "reason": "",
+  "testedAt": "2026-12-15T18:36:36Z",
+  "studioVersion": "0.16.0",
+  "installExperience": "user",
+  "installer": {
+    "fileName": "Postman-win64-12.41.1.exe",
+    "version": "12.41.1",
+    "sha256": "2393243F04BBB31D1E9572AABD73B0F7D823967846364E8E1B4C5AD93D28BC7B",
+    "signer": "CN=\"Postman, Inc.\", O=\"Postman, Inc.\", L=San Francisco, S=California, C=US, SERIALNUMBER=5814450, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.2=Delaware, OID.1.3.6.1.4.1.311.60.2.1.3=US"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "Postman-win64-12.41.1.exe v12.41.1 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (file/version: 'C:\\Users\\ydsuser\\AppData\\Local\\Postman\\Postman.exe' does not exist)"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='Postman-win64-12.41.1.exe -s'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "file/version: 'C:\\Users\\ydsuser\\AppData\\Local\\Postman\\Postman.exe' version '12.41.1' greaterThanOrEqual '12.41.1'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\uninstall.ps1'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "file/version: 'C:\\Users\\ydsuser\\AppData\\Local\\Postman\\Postman.exe' does not exist"
+    },
+    {
+      "name": "Residue",
+      "status": "Warn",
+      "detail": "0 ARP entries and 1 directories remain"
+    }
+  ]
+}

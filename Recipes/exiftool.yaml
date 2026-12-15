@@ -1,16 +1,18 @@
-url: https://exiftool.org/ver.txt
+url: https://sourceforge.net/projects/exiftool/best_release.json
 urlRedirects: false
 preDownloadScript: |
-  $verText = (Invoke-RestMethod -Uri 'https://exiftool.org/ver.txt' -UseBasicParsing).ToString().Trim()
-  if ($verText -notmatch '^\d+\.\d+$') { throw "Unexpected ExifTool version string '$verText'." }
-  $version = $verText
+  # exiftool.org/ver.txt is bumped before the ZIP reaches SourceForge (13.69 returned 404 on the download URL), so
+  # ask SourceForge itself for the newest Windows release it has published. The same response carries its SHA256.
+  $release = (Invoke-RestMethod -Uri 'https://sourceforge.net/projects/exiftool/best_release.json' -UseBasicParsing).platform_releases.windows
+  if (-not $release -or $release.filename -notmatch '^/exiftool-(\d+\.\d+)_64\.zip$') { throw "Unexpected SourceForge Windows release '$($release.filename)'." }
+  $version = $Matches[1]
   $fileName = "exiftool-${version}_64.zip"
   $url = "https://sourceforge.net/projects/exiftool/files/$fileName/download"
+  $expectedSha256 = $release.sha256sum
+  if ($expectedSha256 -notmatch '^[0-9a-fA-F]{64}$') { throw "SourceForge published no SHA256 for $fileName." }
 postDownloadScript: |
-  $checksums = (Invoke-RestMethod -Uri "https://exiftool.org/checksums-$version.txt" -UseBasicParsing).ToString()
-  if ($checksums -notmatch "SHA2-256\($([regex]::Escape($fileName))\)=\s*([0-9a-fA-F]{64})") { throw "No SHA256 published for $fileName." }
   $actual = (Get-FileHash -LiteralPath $fileName -Algorithm SHA256).Hash
-  if ($actual -ne $Matches[1]) { throw "SHA256 mismatch for ${fileName}: expected $($Matches[1]), got $actual." }
+  if ($actual -ne $expectedSha256) { throw "SHA256 mismatch for ${fileName}: expected $expectedSha256, got $actual." }
 powerShellInstallScript: |
   $installDir = Join-Path $env:ProgramFiles 'ExifTool'
   $extractDir = Join-Path (Get-Location) 'exiftool-extract'

@@ -1,0 +1,59 @@
+# ViewSonic AirSync Sender for Windows (x64 only; the vendor lists ARM as unsupported).
+# Vendor source: ViewSonic's AirSync Sender KB page links https://dl.myviewboard.com/latest?airsyncsender_windows
+# as the Windows download; https://www.airsync.net/download redirects to the same address. That endpoint
+# 302s to a versioned, ViewSonic-signed Advanced Installer MSI on store2.myviewboard.com
+# (AirSyncSender-<major.minor.patch.build>.msi), and the file name carries the version, which equals the MSI
+# ProductVersion. Never pin a version here.
+#
+# Detection is the registry Version value the MSI writes (HKLM\SOFTWARE\ViewSonic\AirSync Sender, 64-bit view)
+# compared with greaterThanOrEqual, not the MSI ProductCode. AirSync Sender ships a built-in updater service
+# (AirSyncSenderUpdater) that installs newer builds on its own. A ProductCode-only rule would report such a
+# device as "not installed" and Intune would try to put this older package back, which the MSI refuses with its
+# AI_DOWNGRADE error. AirSync_Sender.exe was not used for detection because its string FileVersion is
+# "3.10.6+310013" rather than the 4-part product version.
+url: https://dl.myviewboard.com/latest?airsyncsender_windows
+# Not urlRedirects: true. The recipe test harness resolves that with an HTTP HEAD request, and the vendor's
+# "latest" endpoint is an API Gateway route that only answers GET (HEAD returns 403 MissingAuthenticationToken).
+# Get-RedirectedUrl is the helper Yardstick itself uses for urlRedirects: it sends a GET and reads only the
+# response headers, so it works here and does not download the installer body.
+urlRedirects: false
+preDownloadScript: |
+  $url = Get-RedirectedUrl $url
+  if ($url -notmatch 'AirSyncSender-(?<ver>[0-9]+(?:\.[0-9]+){3})\.msi$') {
+      throw "The AirSync Sender download endpoint did not resolve to a versioned MSI: '$url'."
+  }
+  $version = $Matches['ver']
+  $fileName = "AirSyncSender-$version.msi"
+postDownloadScript: |
+  # The registry detection rule compares the Version value the MSI writes ([ProductVersion]) with $version,
+  # which came from the download file name. Fail the build now if the two ever disagree, rather than publish a
+  # package whose detection rule can never match.
+  $msiInstaller = New-Object -ComObject WindowsInstaller.Installer
+  $msiDatabase = $msiInstaller.OpenDatabase((Resolve-Path $fileName).Path, 0)
+  $msiView = $msiDatabase.OpenView("SELECT Value FROM Property WHERE Property = 'ProductVersion'")
+  $msiView.Execute()
+  $msiRecord = $msiView.Fetch()
+  $msiProductVersion = [string]$msiRecord.StringData(1)
+  $msiView.Close()
+  foreach ($comObject in @($msiRecord, $msiView, $msiDatabase, $msiInstaller)) {
+      if ($comObject) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($comObject) }
+  }
+  [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+  if ($msiProductVersion -ne $version) {
+      throw "The AirSync Sender MSI ProductVersion '$msiProductVersion' does not match the version '$version' taken from the download name."
+  }
+installScript: msiexec /i <filename> /qn /norestart
+uninstallScript: msiexec /x <productcode> /qn /norestart
+fileName: AirSyncSender.msi
+iconFile: airsyncsender.png
+id: airsyncsender
+displayName: AirSync Sender
+publisher: ViewSonic International Corporation
+description: AirSync Sender shares a Windows screen and its audio with AirSync receivers such as ViewSonic displays. The installer adds a virtual display driver, a virtual audio driver, a virtual display service and an automatic updater service.
+fileType: msi
+detectionType: registry
+registryDetectionMethod: version
+registryDetectionKey: 'HKEY_LOCAL_MACHINE\SOFTWARE\ViewSonic\AirSync Sender'
+registryDetectionValueName: Version
+registryDetectionOperator: greaterThanOrEqual
+architecture: x64

@@ -2,17 +2,17 @@
   "schemaVersion": 1,
   "recipeId": "exiftool",
   "recipePath": "Recipes/exiftool.yaml",
-  "recipeSha256": "3e1986f93092b7611475f17e744ae85f79f9313ecab466517ceba1bbab39f1d5",
+  "recipeSha256": "921eac93c950ea92665d2e275626445baac24749ef9019b8ad308b7b6066f4c5",
   "validated": true,
   "verdict": "ValidatedWithWarnings",
   "reason": "",
-  "testedAt": "2026-11-30T22:03:48Z",
-  "studioVersion": "0.13.1",
+  "testedAt": "2026-12-15T18:17:42Z",
+  "studioVersion": "0.16.0",
   "installExperience": "system",
   "installer": {
-    "fileName": "exiftool-13.64_64.zip",
-    "version": "13.64",
-    "sha256": "72C29C44D1E860EEBCAEFA71692D979AF9858FE9A6D7D791A5E7F1DAC77804AF",
+    "fileName": "exiftool-13.68_64.zip",
+    "version": "13.68",
+    "sha256": "5A8826D52ECBF52147AD97326B00B35E00168B83FA068931F11BE3984295B7BF",
     "signer": ""
   },
   "phases": [
@@ -24,7 +24,7 @@
     {
       "name": "Download",
       "status": "Warn",
-      "detail": "exiftool-13.64_64.zip v13.64 signature=UnknownError"
+      "detail": "exiftool-13.68_64.zip v13.68 signature=UnknownError"
     },
     {
       "name": "PreDetect",
