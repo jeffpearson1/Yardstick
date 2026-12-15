@@ -143,6 +143,16 @@ Describe 'Get-YardstickRecipeBuildTool' {
         @($tools[0].Recipes | Sort-Object) | Should -Be @('actilife', 'ghostscript')
     }
 
+    It 'finds quoted keys and flow mappings' {
+        $recipes = New-TestFolder 'recipes'
+        Set-Content -LiteralPath (Join-Path $recipes 'quoted.yaml') -Value "id: quoted`n`"buildTools`": [7zip]"
+        Set-Content -LiteralPath (Join-Path $recipes 'flowbase.yaml') -Value '{"id": "flowbase", "buildTools": ["7zip"]}'
+        Set-Content -LiteralPath (Join-Path $recipes 'flowchild.yaml') -Value '{"id": "flowchild", "base": "flowbase"}'
+        $tools = @(Get-YardstickRecipeBuildTool -RecipesPath $recipes)
+        $tools.Count | Should -Be 1
+        @($tools[0].Recipes | Sort-Object) | Should -Be @('flowbase', 'flowchild', 'quoted')
+    }
+
     It 'reads only the first copy of a recipe in more than one recipe folder, as a run does' {
         $first = New-TestFolder 'first'
         $second = New-TestFolder 'second'

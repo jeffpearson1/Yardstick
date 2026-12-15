@@ -383,8 +383,10 @@ function Get-YardstickRecipeBuildTool {
     Resolves recipes as a run does: the first folder's copy of each id, merged
     with its base recipe (which may be disabled) and then its overrides, plus the
     variants the overrides define. Only recipes that could need a tool are parsed
-    (the recipe, its base or one of its override entries mentions buildTools), so
-    it stays quick on a full recipes folder. A recipe or variant that cannot be
+    (the recipe or one of its override entries mentions buildTools anywhere, or it
+    has a base and some recipe mentions buildTools), so it stays quick on a full
+    recipes folder. The text check is deliberately loose, so quoted keys and flow
+    mappings are found; the fields themselves come from the parsed YAML. A recipe or variant that cannot be
     resolved is skipped; the schema check and the run report it. Returns one
     object per tool: Name and Recipes (recipe and variant ids).
 
@@ -402,7 +404,7 @@ function Get-YardstickRecipeBuildTool {
 
     $declares = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($file in @(Get-YardstickRecipeFile -RecipesPath $RecipesPath -IncludeDisabled)) {
-        if (Select-String -LiteralPath $file.FullName -Pattern '^buildTools\s*:' -Quiet) { [void]$declares.Add($file.BaseName) }
+        if (Select-String -LiteralPath $file.FullName -Pattern 'buildTools' -SimpleMatch -Quiet) { [void]$declares.Add($file.BaseName) }
     }
     foreach ($id in @($Overrides.Keys)) {
         if (@($Overrides[$id].Keys) -contains 'buildTools') { [void]$declares.Add([string]$id) }
@@ -415,9 +417,12 @@ function Get-YardstickRecipeBuildTool {
         # As in a run, an id in more than one recipe folder uses the first copy.
         if (-not $listed.Add($file.BaseName)) { continue }
         $ids = @($file.BaseName) + @($variants | Where-Object VariantOf -eq $file.BaseName | ForEach-Object Id)
-        $base = Select-String -LiteralPath $file.FullName -Pattern '^base\s*:\s*[''"]?([^''"\s#]+)' | Select-Object -First 1
-        $baseId = if ($base) { $base.Matches[0].Groups[1].Value }
-        if (-not (@($ids) + @($baseId) | Where-Object { $_ -and $declares.Contains($_) })) { continue }
+        $mayNeed = @($ids | Where-Object { $declares.Contains($_) }).Count -gt 0
+        if (-not $mayNeed -and $declares.Count -gt 0) {
+            # A base recipe can declare the tool for it.
+            $mayNeed = Select-String -LiteralPath $file.FullName -Pattern '\bbase[''"]?\s*:' -Quiet
+        }
+        if (-not $mayNeed) { continue }
         try {
             $recipe = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Yaml
             $recipe = Merge-RecipeWithBase -Recipe $recipe -RecipesPath $RecipesPath

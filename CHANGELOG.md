@@ -60,6 +60,14 @@ All notable changes to Yardstick are recorded here. Versions follow
 
 ### Fixed
 
+- **A recipe with `urlRedirects: true` no longer contacts the vendor before it is
+  due.** The redirects were followed while the recipe's settings were read, before
+  the `minRunInterval` check, the Intune check and the build tools, so a recipe
+  skipped for its interval still asked the vendor's site, and a redirect that
+  failed was reported under General Processing. They are now followed just before
+  the pre-download script, after the run is recorded, and a failure is reported
+  under Download.
+
 - **Pointing `SharedRecipeOverrides` at another file no longer mixes up the two.**
   The sync state and the synced copy kept describing the old shared file, so the
   first sync with the new one could remove local fields that the new file simply

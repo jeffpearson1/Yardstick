@@ -1227,7 +1227,10 @@ function Set-ScriptVariables {
     )
 
     # Set all variables from default preferences and the application recipe
-    $Script:Url = if ($Parameters.urlRedirects -eq $true) {Get-RedirectedUrl $Parameters.url} else {$Parameters.url}
+    # Redirects are followed later, just before the pre-download script, so that no
+    # check that skips or fails the recipe beforehand has contacted the vendor.
+    $Script:Url = $Parameters.url
+    $Script:UrlRedirects = $Parameters.urlRedirects -eq $true
     $Script:Id = $Parameters.id
     $Script:Version = $Parameters.version
     $Script:FileDetectionVersion = $Parameters.fileDetectionVersion
@@ -2081,6 +2084,20 @@ while ($RecipePass.Count -gt 0) {
                     Set-YardstickRecipeLastRun -Path $RecipeRunHistoryPath -Id $AppId_Processing
                 } catch {
                     Write-Log "Could not record this run in ${RecipeRunHistoryPath}: $($_.Exception.Message)" -Level Warning
+                }
+            }
+
+            # Follow the recipe's URL redirects. This is the first time a run contacts
+            # the vendor, so it comes after every check that can skip or fail the
+            # recipe and after the run is recorded against minRunInterval.
+            if ($Script:UrlRedirects -and $Script:Url) {
+                Set-YardstickWatchdogStage -Stage 'Download'
+                try {
+                    $Script:Url = Get-RedirectedUrl $Script:Url
+                } catch {
+                    Add-FailedApplication -ApplicationId $AppId_Processing -DisplayName $CurrentDisplayName -Version "Unknown" `
+                        -ErrorMessage "Could not follow the redirects from $($Script:Url): $(Format-YardstickErrorRecord $_)" -FailureStage "Download"
+                    continue
                 }
             }
 
