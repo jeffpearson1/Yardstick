@@ -15,6 +15,9 @@
 # requirement, so no prerequisite is packaged here.
 url: https://support.theactigraph.com/downloads/getlatest/ActiLife7
 urlRedirects: false
+# postDownloadScript reads the installer with 7-Zip. Yardstick uses an installed copy
+# or downloads its pinned one into Tools.
+buildTools: [7zip]
 preDownloadScript: |
   # The endpoint rejects HEAD (405) and Windows PowerShell will not let
   # Invoke-WebRequest set a Range header, so read the response headers with
@@ -63,18 +66,8 @@ postDownloadScript: |
   # certificate itself expired in 2013, but the catalogue is timestamp
   # countersigned, so the signature stays valid and the trust decision still
   # matches on the certificate in the store.
-  # Resolved through the known-folder API rather than %ProgramFiles%: the build
-  # host may be driven from a shell that does not propagate those variables, and
-  # "ProgramFiles(x86)" in particular cannot survive a POSIX environment block.
-  $sevenZipExe = @(
-    (Join-Path $Tools '7z.exe'),
-    (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) '7-Zip\7z.exe'),
-    (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) '7-Zip\7z.exe')
-  ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-
-  if (-not $sevenZipExe) {
-    throw "7-Zip is required to extract the ActiLife driver signing certificate but was not found."
-  }
+  # buildTools: [7zip] has Yardstick get 7-Zip before the run reaches this script.
+  $sevenZipExe = Get-YardstickBuildTool 7zip -ToolsPath $Tools
 
   $catalogName = 'actigraphdrivers.cat'
   & $sevenZipExe e "-o$($PWD.Path)" -y $fileName "Drivers\$catalogName" | Out-Null
