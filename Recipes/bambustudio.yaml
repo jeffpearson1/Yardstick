@@ -1,17 +1,24 @@
 url: https://github.com/bambulab/BambuStudio
 urlRedirects: false
 preDownloadScript: |
-  using module .\Modules\Custom\GithubDownloader.psm1
-  $downloadFileRegex = 'Bambu_Studio_(win[-_])?v[0-9].*\.exe$'
-  $versionRegex = '[0-9]{2}(\.[0-9]{2}){3}'
-  $Script:downloader = [GithubDownloader]::new($url, $downloadFileRegex, $versionRegex)
-  $downloader.Update()
-  if ([string]::IsNullOrWhiteSpace($downloader.URL)) {
-    throw 'Could not find the current stable Bambu Studio Windows installer in the official GitHub release.'
+  # Bambu Lab sometimes attaches a hotfix installer (e.g. ...-v02.09.02.63.exe) to the
+  # existing release instead of cutting a new tag, so one release can hold several Windows
+  # installers. GithubDownloader requires exactly one match, so select the highest-versioned
+  # installer in the latest stable release here and take the version from its file name.
+  $bsReleases = Invoke-YardstickGitHubApi 'https://api.github.com/repos/bambulab/BambuStudio/releases?per_page=10'
+  $bsAssetPattern = '^Bambu_Studio_win-v(?<ver>[0-9]{2}(\.[0-9]{2}){3})[^/]*\.exe$'
+  $bsRelease = $bsReleases | Where-Object { -not $_.draft -and -not $_.prerelease } |
+    Sort-Object published_at -Descending | Select-Object -First 1
+  if (-not $bsRelease) { throw 'No stable Bambu Studio release was found in the official GitHub repository.' }
+  $bsAsset = $bsRelease.assets | Where-Object { $_.name -match $bsAssetPattern } |
+    ForEach-Object { [pscustomobject]@{ Version = [version]$Matches['ver']; VersionText = $Matches['ver']; Asset = $_ } } |
+    Sort-Object Version -Descending | Select-Object -First 1
+  if (-not $bsAsset) {
+    throw "Release '$($bsRelease.tag_name)' has no Bambu Studio Windows installer matching '$bsAssetPattern'."
   }
-  $version = $downloader.LatestVersion
-  $url = $downloader.URL
-  $fileName = $downloader.Filename
+  $version = $bsAsset.VersionText
+  $url = $bsAsset.Asset.browser_download_url
+  $fileName = $bsAsset.Asset.name
   $registryDetectionValue = $version
 installScript: <filename> /S
 uninstallScript: '"%ProgramW6432%\Bambu Studio\uninstall.exe" /S'

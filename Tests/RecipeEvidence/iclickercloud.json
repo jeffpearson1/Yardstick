@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "iclickercloud",
+  "recipePath": "Recipes/iclickercloud.yaml",
+  "recipeSha256": "cdd14640cb32528422751d47021038fe8a49095d39bcdb91334799aef49e2183",
+  "validated": true,
+  "verdict": "Validated",
+  "reason": "",
+  "testedAt": "2026-12-15T18:09:24Z",
+  "studioVersion": "0.16.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "iClicker Cloud Installer 9.0.0.msi",
+    "version": "9.0.0",
+    "sha256": "6D003DCBA4FCF3ED66985B58D3E98A0DC4454052D516D46D8A6D37615E94831C",
+    "signer": "CN=\"Bedford, Freeman & Worth Publishing Group, LLC\", O=\"Bedford, Freeman & Worth Publishing Group, LLC\", L=New York, S=New York, C=US"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "iClicker Cloud Installer 9.0.0.msi v9.0.0 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (msi: Product code '{79718AB7-4486-4100-B40D-789547776BC5}' is not registered)"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\install.ps1'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "msi: Product code '{79718AB7-4486-4100-B40D-789547776BC5}' version '9.0.0' >= '9.0.0'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\uninstall.ps1'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "msi: Product code '{79718AB7-4486-4100-B40D-789547776BC5}' is not registered"
+    },
+    {
+      "name": "Residue",
+      "status": "Pass",
+      "detail": "0 ARP entries and 0 directories remain"
+    }
+  ]
+}

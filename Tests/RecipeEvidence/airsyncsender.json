@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "airsyncsender",
+  "recipePath": "Recipes/airsyncsender.yaml",
+  "recipeSha256": "0a80879805b2afb542c51445ad446eb71b6cfc191c1b290df1f61c94bf7b3ee5",
+  "validated": true,
+  "verdict": "Validated",
+  "reason": "",
+  "testedAt": "2026-11-23T15:46:10Z",
+  "studioVersion": "0.16.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "AirSyncSender-3.10.6.47869.msi",
+    "version": "3.10.6.47869",
+    "sha256": "6189579FDF19BAF5463277BD1CC00D72764BD77F6BC4234ACAA1AE201AC771EE",
+    "signer": "CN=ViewSonic International Corporation, O=ViewSonic International Corporation, S=New Taipei City, C=TW, SERIALNUMBER=23553019, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.3=TW"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "AirSyncSender-3.10.6.47869.msi v3.10.6.47869 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (registry/version: 'HKEY_LOCAL_MACHINE\\SOFTWARE\\ViewSonic\\AirSync Sender\\Version' = '' greaterThanOrEqual '3.10.6.47869')"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='msiexec /i AirSyncSender-3.10.6.47869.msi /qn /norestart'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "registry/version: 'HKEY_LOCAL_MACHINE\\SOFTWARE\\ViewSonic\\AirSync Sender\\Version' = '3.10.6.47869' greaterThanOrEqual '3.10.6.47869'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='msiexec /x {91CC0E15-C235-4810-9123-2CE69B01E97C} /qn /norestart'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "registry/version: 'HKEY_LOCAL_MACHINE\\SOFTWARE\\ViewSonic\\AirSync Sender\\Version' = '' greaterThanOrEqual '3.10.6.47869'"
+    },
+    {
+      "name": "Residue",
+      "status": "Pass",
+      "detail": "0 ARP entries and 0 directories remain"
+    }
+  ]
+}
