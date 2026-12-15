@@ -10,6 +10,16 @@ preDownloadScript: |
   if (-not $asset) { throw "The official Postman changelog listed no Windows x64 asset for $version." }
   $url = [string]$asset.url
   $fileName = "Postman-win64-$version.exe"
+  $postmanExpectedSha1 = [string]$asset.hash
+  $postmanExpectedSize = [int64]$asset.size
+downloadScript: |
+  # dl.pstmn.io answers a plain GET with chunked encoding and no Content-Length, which BITS in
+  # normal mode rejects ("The server did not return the file size"). -Dynamic handles that.
+  $postmanTarget = Join-Path (Get-Location).Path $fileName
+  Invoke-YardstickBitsDownload -Source $url -Destination $postmanTarget -Dynamic
+  # Verify against the size and SHA-1 the official changelog publishes for this asset.
+  if ((Get-Item -LiteralPath $postmanTarget).Length -ne $postmanExpectedSize) { throw "Postman download size does not match the changelog ($postmanExpectedSize bytes)." }
+  if ($postmanExpectedSha1 -and (Get-FileHash -LiteralPath $postmanTarget -Algorithm SHA1).Hash -ne $postmanExpectedSha1) { throw 'Postman download SHA-1 does not match the changelog.' }
 installScript: <filename> -s
 powerShellUninstallScript: |
   # Postman's Squirrel installer auto-launches the app, and Squirrel refuses to

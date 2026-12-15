@@ -1,0 +1,125 @@
+# DCP-o-matic (Carl Hetherington, GPL). The Windows 64-bit installer is an NSIS 3.12 package
+# (Nullsoft.NSIS.exehead manifest, requireAdministrator, Authenticode-signed by the author) that
+# installs the main app plus the player, batch converter, KDM creator and playlist editor.
+#
+# Silent install: the vendor has no documented switch (bug #2362 "silent install option" is still
+# open), but the maintainer's own note on that ticket says the installer is built with NSIS and
+# suggests /S, which is the standard NSIS switch. NOT yet proven live - the live test must confirm
+# /S, the install location and the ARP registration this recipe discovers at run time.
+#
+# Download: https://dcpomatic.com/download lists the current stable version. The file itself is
+# served from /dl?id=windows-64&version=<v> but only after the site's donation prompt has been
+# answered in the same session, so a bare GET returns an HTML page. The vendor's own
+# "I don't want to pay" button (paid=0) records that answer in the PHP session and the page then
+# redirects to the download; downloadScript performs that same two-step with one web session.
+# The installer filename is not versioned-URL-stable, so the version is scraped, never hard-coded.
+url: https://dcpomatic.com/download
+urlRedirects: false
+preDownloadScript: |
+  $page = Invoke-WebRequest -Uri 'https://dcpomatic.com/download' -UseBasicParsing -ErrorAction Stop
+  if ($page.Content -notmatch 'dl\?id=windows-64&(?:amp;)?version=(?<ver>\d+(?:\.\d+){1,3})') {
+    throw 'Could not find the Windows 64-bit download link on https://dcpomatic.com/download.'
+  }
+  $version  = $Matches['ver']
+  $fileName = "DCP-o-matic-$version-64-bit-Installer.exe"
+  $url      = "https://dcpomatic.com/dl?id=windows-64&version=$version"
+fileType: exe
+downloadScript: |
+  # The server only hands over the file once the donation prompt has been answered in this
+  # session, and it varies its response for clients that send no browser-style headers.
+  $browserHeaders = @{
+    'Accept'          = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+    'Accept-Language' = 'en-US,en;q=0.9'
+  }
+  $browserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
+  $dlSession = $null
+  Invoke-WebRequest -Uri 'https://dcpomatic.com/download' -SessionVariable dlSession -Headers $browserHeaders -UserAgent $browserAgent -UseBasicParsing -ErrorAction Stop | Out-Null
+  Invoke-WebRequest -Uri "$url&paid=0" -WebSession $dlSession -Headers $browserHeaders -UserAgent $browserAgent -UseBasicParsing -ErrorAction Stop | Out-Null
+
+  $target = Join-Path $PWD $fileName
+  Invoke-WebRequest -Uri $url -WebSession $dlSession -Headers $browserHeaders -UserAgent $browserAgent -OutFile $target -UseBasicParsing -ErrorAction Stop
+
+  # An HTML page instead of a PE file means the session handshake did not take.
+  $item = Get-Item -LiteralPath $target
+  $stream = [System.IO.File]::OpenRead($target)
+  try { $magic = New-Object byte[] 2; $null = $stream.Read($magic, 0, 2) } finally { $stream.Dispose() }
+  if ($item.Length -lt 1MB -or $magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) {
+    throw "dcpomatic.com did not return an installer ($($item.Length) bytes); the download session handshake may have changed."
+  }
+powerShellInstallScript: |
+  # NSIS silent install. The installer requires elevation; Intune runs this as SYSTEM.
+  $process = Start-Process -FilePath (Join-Path $PSScriptRoot '<filename>') -ArgumentList '/S' -Wait -PassThru
+  if ($process.ExitCode -notin 0, 1641, 3010) { throw "DCP-o-matic installer exited with $($process.ExitCode)." }
+powerShellUninstallScript: |
+  # Find the NSIS uninstaller through the ARP entry rather than assuming an install path.
+  $app = Get-ItemProperty -Path @(
+      'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+      'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    ) -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -like 'DCP-o-matic*' -and ($_.UninstallString -or $_.QuietUninstallString) } |
+    Select-Object -First 1
+
+  $exe = $null
+  if ($app) {
+    $raw = [string]$app.UninstallString
+    if ([string]::IsNullOrWhiteSpace($raw)) { $raw = [string]$app.QuietUninstallString }
+    $exe = if ($raw -match '^\s*"([^"]+)"') { $Matches[1] }
+      elseif ($raw -match '^\s*(.+?\.exe)(\s|$)') { $Matches[1] }
+      else { $raw.Trim('"') }
+  }
+  if (-not $exe -or -not (Test-Path -LiteralPath $exe)) {
+    # Fall back to the conventional NSIS location.
+    $exe = Get-ChildItem -Path (Join-Path $env:ProgramFiles 'DCP-o-matic*') -Filter 'uninstall*.exe' -File -ErrorAction SilentlyContinue |
+      Select-Object -First 1 -ExpandProperty FullName
+  }
+  if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { throw 'Could not find the DCP-o-matic uninstaller.' }
+  $installDir = Split-Path -Parent $exe
+
+  Get-Process -Name 'dcpomatic2*' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+  # NSIS uninstallers copy themselves to %TEMP% and return at once unless told where the
+  # install directory is with _?= (which must be the last argument and unquoted).
+  $process = Start-Process -FilePath $exe -ArgumentList '/S', "_?=$installDir" -Wait -PassThru
+  if ($process.ExitCode -notin 0, 1641, 3010) { throw "DCP-o-matic uninstaller exited with $($process.ExitCode)." }
+
+  # With _?= the uninstaller cannot delete itself or its folder.
+  Remove-Item -LiteralPath $installDir -Recurse -Force -ErrorAction SilentlyContinue
+iconFile: dcpomatic.png
+id: dcpomatic
+displayName: DCP-o-matic
+publisher: Carl Hetherington
+description: DCP-o-matic is free, open-source software for making Digital Cinema Packages (DCPs) for cinema projection. The installation includes the main DCP creator, the player, batch converter, KDM creator and playlist editor.
+detectionType: script
+detectionScript: |
+  $expected = [version]'<version>'
+
+  # Primary: the ARP entry the NSIS installer registers.
+  foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+    foreach ($entry in @(Get-ChildItem -Path $root -ErrorAction SilentlyContinue)) {
+      $props = Get-ItemProperty -Path $entry.PSPath -ErrorAction SilentlyContinue
+      if ($props.DisplayName -notlike 'DCP-o-matic*') { continue }
+      $found = $null
+      if ([version]::TryParse((([string]$props.DisplayVersion) -replace '[^\d.].*$', ''), [ref]$found) -and $found -ge $expected) {
+        Write-Output 'Detected'
+        exit 0
+      }
+    }
+  }
+
+  # Fallback: the application binary, in case the installer registers no DisplayVersion.
+  foreach ($dir in @(Get-ChildItem -Path (Join-Path $env:ProgramFiles 'DCP-o-matic*') -Directory -ErrorAction SilentlyContinue)) {
+    $bin = Get-ChildItem -Path $dir.FullName -Filter 'dcpomatic2.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $bin) { continue }
+    $found = $null
+    if ([version]::TryParse((([string]$bin.VersionInfo.ProductVersion) -replace '[^\d.].*$', ''), [ref]$found) -and $found -ge $expected) {
+      Write-Output 'Detected'
+      exit 0
+    }
+  }
+  Write-Output 'Not Detected'
+  exit 1
+architecture: x64
+installExperience: system
+restartBehavior: suppress
+minOSVersion: W10_20H2
+maximumInstallationTimeInMinutes: 30

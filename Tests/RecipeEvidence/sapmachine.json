@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "sapmachine",
+  "recipePath": "Recipes/sapmachine.yaml",
+  "recipeSha256": "b98dadfc77d8c8cca2bcda88068cf6ea423fac9a61397879a3505f3937795431",
+  "validated": true,
+  "verdict": "Validated",
+  "reason": "",
+  "testedAt": "2026-11-18T15:35:20Z",
+  "studioVersion": "0.16.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "sapmachine-jdk-25.0.5.1_windows-x64_bin.msi",
+    "version": "25.0.5.1",
+    "sha256": "5E60080D4FBCD093ADF204D913F21E51D0CE0D2B72239B90BC99225F4D69E49D",
+    "signer": "CN=SapMachine (SAP SE), O=SapMachine (SAP SE), L=Walldorf, S=Baden-Württemberg, C=DE"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "sapmachine-jdk-25.0.5.1_windows-x64_bin.msi v25.0.5.1 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (msi: Product code '{0A35A2AD-FCFC-482C-9FCF-80309CE57ED3}' is not registered)"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='msiexec /i sapmachine-jdk-25.0.5.1_windows-x64_bin.msi /qn /norestart'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "msi: Product code '{0A35A2AD-FCFC-482C-9FCF-80309CE57ED3}' version '25.0.5.256' >= '25.0.5.1'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='msiexec /x {0A35A2AD-FCFC-482C-9FCF-80309CE57ED3} /qn /norestart'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "msi: Product code '{0A35A2AD-FCFC-482C-9FCF-80309CE57ED3}' is not registered"
+    },
+    {
+      "name": "Residue",
+      "status": "Pass",
+      "detail": "0 ARP entries and 0 directories remain"
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "bluej",
+  "recipePath": "Recipes/bluej.yaml",
+  "recipeSha256": "100ae29079fc5426467c1330f469cdb68a5b5ae135e0b9de84b688c5b7ab454c",
+  "validated": true,
+  "verdict": "ValidatedWithWarnings",
+  "reason": "",
+  "testedAt": "2026-12-15T17:57:53Z",
+  "studioVersion": "0.16.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "BlueJ-windows-6.0.1.msi",
+    "version": "6.0.1",
+    "sha256": "7FE55FD4E5DE9E57C417891C813FB4EE28C62B5BF112435F9BA43A5CF8B5E315",
+    "signer": ""
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Warn",
+      "detail": "BlueJ-windows-6.0.1.msi v6.0.1 signature=NotSigned"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (msi: Product code '{5D31341F-509C-4208-928D-EC5374AF98AB}' is not registered)"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='msiexec /i BlueJ-windows-6.0.1.msi /qn /norestart'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "msi: Product code '{5D31341F-509C-4208-928D-EC5374AF98AB}' version '6.0.1' >= '6.0.1'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='msiexec /x {5D31341F-509C-4208-928D-EC5374AF98AB} /qn /norestart'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "msi: Product code '{5D31341F-509C-4208-928D-EC5374AF98AB}' is not registered"
+    },
+    {
+      "name": "Residue",
+      "status": "Warn",
+      "detail": "0 ARP entries and 1 directories remain"
+    }
+  ]
+}

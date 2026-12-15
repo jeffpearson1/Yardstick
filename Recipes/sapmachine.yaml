@@ -1,0 +1,32 @@
+url: https://latest.sapmachine.io/sapmachine-25-windows-x64-jdk.msi
+preDownloadScript: |
+  # Resolve only SAP's first redirect: later GitHub redirects use temporary asset URLs.
+  $handler = [System.Net.Http.HttpClientHandler]::new()
+  $handler.AllowAutoRedirect = $false
+  $client = [System.Net.Http.HttpClient]::new($handler)
+  try {
+    $response = $client.SendAsync([System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Head, $url)).GetAwaiter().GetResult()
+    if ([int]$response.StatusCode -ne 302 -or -not $response.Headers.Location) { throw 'SapMachine stable link did not return the expected redirect.' }
+    $resolved = $response.Headers.Location.AbsoluteUri
+    if ($resolved -notmatch '^https://github\.com/SAP/SapMachine/releases/download/sapmachine-(25\.[0-9]+(?:\.[0-9]+){1,2})/sapmachine-jdk-\1_windows-x64_bin\.msi$') { throw "Unexpected SapMachine download URL: $resolved" }
+    $version = $Matches[1]
+    $url = $resolved
+    $fileName = "sapmachine-jdk-${version}_windows-x64_bin.msi"
+  } finally {
+    if ($response) { $response.Dispose() }
+    $client.Dispose()
+    $handler.Dispose()
+  }
+installScript: msiexec /i <filename> /qn /norestart
+uninstallScript: msiexec /x <productcode> /qn /norestart
+iconFile: sapmachine.png
+id: sapmachine
+displayName: SapMachine JDK 25 LTS x64
+publisher: SAP SE
+description: SAP's OpenJDK distribution, Java Development Kit 25 LTS for Windows x64.
+fileType: msi
+detectionType: msi
+installExperience: system
+restartBehavior: suppress
+minOSVersion: W10_20H2
+architecture: x64

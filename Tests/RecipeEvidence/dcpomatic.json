@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "dcpomatic",
+  "recipePath": "Recipes/dcpomatic.yaml",
+  "recipeSha256": "7aaa3a3adcc956e6c45b8f33e5fcfd426f1363321ab0263d9f017f6eab526daa",
+  "validated": true,
+  "verdict": "Validated",
+  "reason": "",
+  "testedAt": "2026-12-07T22:32:32Z",
+  "studioVersion": "0.16.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "DCP-o-matic-2.18.53-64-bit-Installer.exe",
+    "version": "2.18.53",
+    "sha256": "88BBD2C2C355A96CE56C3201F7CAD69630C57B0A5DF159A44CC884580307A045",
+    "signer": "CN=Open Source Developer Carl Hetherington, O=Open Source Developer, L=Berlin, S=Berlin, C=DE"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "DCP-o-matic-2.18.53-64-bit-Installer.exe v2.18.53 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (script: exit=1 stdout='Not Detected')"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\install.ps1'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=0 stdout='Detected'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\uninstall.ps1'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=1 stdout='Not Detected'"
+    },
+    {
+      "name": "Residue",
+      "status": "Pass",
+      "detail": "0 ARP entries and 0 directories remain"
+    }
+  ]
+}
