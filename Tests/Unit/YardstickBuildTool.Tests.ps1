@@ -27,8 +27,8 @@ Describe 'Get-YardstickBuildTool' {
         $script:tools = New-TestFolder 'tools'
         $script:installed = New-TestFolder 'installed'
         # A stand-in tool, so no test touches the network or the real 7-Zip.
-        InModuleScope YardstickSupport -Parameters @{ Installed = $script:installed; ExeHash = (Get-TextHash 'tool'); PayloadHash = (Get-TextHash 'payload') } {
-            param($Installed, $ExeHash, $PayloadHash)
+        InModuleScope YardstickSupport -Parameters @{ Installed = $script:installed; ExeHash = (Get-TextHash 'tool'); DllHash = (Get-TextHash 'codecs'); PayloadHash = (Get-TextHash 'payload') } {
+            param($Installed, $ExeHash, $DllHash, $PayloadHash)
             $script:SavedBuildTools = $Script:YardstickBuildTools
             $Script:YardstickBuildTools = [ordered]@{
                 'faketool' = [pscustomobject]@{
@@ -38,11 +38,12 @@ Describe 'Get-YardstickBuildTool' {
                     Installed        = @(Join-Path $Installed 'yds-fake-tool.exe')
                     Version          = '1.0'
                     Downloads        = @(@{ File = 'payload.bin'; Uri = 'https://example.invalid/payload.bin'; Sha256 = $PayloadHash })
-                    ExecutableSha256 = $ExeHash
+                    Files            = [ordered]@{ 'yds-fake-tool.exe' = $ExeHash; 'yds-fake-tool.dll' = $DllHash }
                     Unpack           = {
                         param([string]$Work, [string]$Destination)
                         New-Item -ItemType Directory -Path $Destination -Force | Out-Null
                         [IO.File]::WriteAllText((Join-Path $Destination 'yds-fake-tool.exe'), 'tool')
+                        [IO.File]::WriteAllText((Join-Path $Destination 'yds-fake-tool.dll'), 'codecs')
                     }
                 }
             }
@@ -97,7 +98,31 @@ Describe 'Get-YardstickBuildTool' {
     It 'refuses a pinned copy that was changed' {
         New-Item -ItemType Directory -Path (Join-Path $script:tools 'FakeTool\1.0') -Force | Out-Null
         [IO.File]::WriteAllText((Join-Path $script:tools 'FakeTool\1.0\yds-fake-tool.exe'), 'changed')
-        { Get-YardstickBuildTool -Name faketool -ToolsPath $script:tools } | Should -Throw "Build machine: *does not match the pinned Fake Tool 1.0 release*"
+        [IO.File]::WriteAllText((Join-Path $script:tools 'FakeTool\1.0\yds-fake-tool.dll'), 'codecs')
+        { Get-YardstickBuildTool -Name faketool -ToolsPath $script:tools } | Should -Throw "Build machine: *does not match the pinned Fake Tool 1.0 release (yds-fake-tool.exe does not match*"
+    }
+
+    It 'refuses a pinned copy whose other pinned files were changed or removed' {
+        $folder = Join-Path $script:tools 'FakeTool\1.0'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $folder 'yds-fake-tool.exe'), 'tool')
+        [IO.File]::WriteAllText((Join-Path $folder 'yds-fake-tool.dll'), 'replaced')
+        { Get-YardstickBuildTool -Name faketool -ToolsPath $script:tools } | Should -Throw '*(yds-fake-tool.dll does not match its pinned SHA-256)*'
+        Remove-Item -LiteralPath (Join-Path $folder 'yds-fake-tool.dll')
+        { Get-YardstickBuildTool -Name faketool -ToolsPath $script:tools } | Should -Throw '*(yds-fake-tool.dll is missing)*'
+        Should -Invoke -ModuleName YardstickSupport Invoke-WebRequest -Times 0
+    }
+
+    It 'refuses a release that unpacks without one of its pinned files' {
+        InModuleScope YardstickSupport {
+            $Script:YardstickBuildTools['faketool'].Unpack = {
+                param([string]$Work, [string]$Destination)
+                New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $Destination 'yds-fake-tool.exe'), 'tool')
+            }
+        }
+        { Get-YardstickBuildTool -Name faketool -ToolsPath $script:tools } | Should -Throw '*not the pinned one: yds-fake-tool.dll is missing*'
+        Test-Path -LiteralPath (Join-Path $script:tools 'FakeTool\1.0') | Should -BeFalse
     }
 
     It 'only looks with -NoDownload' {
@@ -116,6 +141,39 @@ Describe 'Get-YardstickRecipeBuildTool' {
         $tools.Count | Should -Be 1
         $tools[0].Name | Should -Be '7zip'
         @($tools[0].Recipes | Sort-Object) | Should -Be @('actilife', 'ghostscript')
+    }
+
+    It 'reads only the first copy of a recipe in more than one recipe folder, as a run does' {
+        $first = New-TestFolder 'first'
+        $second = New-TestFolder 'second'
+        Set-Content -LiteralPath (Join-Path $first 'app.yaml') -Value "id: app"
+        Set-Content -LiteralPath (Join-Path $second 'app.yaml') -Value "id: app`nbuildTools: [7zip]"
+        @(Get-YardstickRecipeBuildTool -RecipesPath $first, $second) | Should -BeNullOrEmpty
+    }
+
+    It 'includes tools inherited from a disabled base recipe' {
+        $recipes = New-TestFolder 'recipes'
+        New-Item -ItemType Directory -Path (Join-Path $recipes 'Disabled') | Out-Null
+        Set-Content -LiteralPath (Join-Path $recipes 'Disabled\family.yaml') -Value "id: family`nbuildTools: [7zip]"
+        Set-Content -LiteralPath (Join-Path $recipes 'member.yaml') -Value "id: member`nbase: family"
+        $tools = @(Get-YardstickRecipeBuildTool -RecipesPath $recipes)
+        $tools.Count | Should -Be 1
+        $tools[0].Recipes | Should -Be @('member')
+    }
+
+    It 'applies overrides and includes variants' {
+        $recipes = New-TestFolder 'recipes'
+        Set-Content -LiteralPath (Join-Path $recipes 'plain.yaml') -Value "id: plain`ndisplayName: Plain"
+        Set-Content -LiteralPath (Join-Path $recipes 'other.yaml') -Value "id: other`ndisplayName: Other"
+        Set-Content -LiteralPath (Join-Path $recipes 'dropped.yaml') -Value "id: dropped`ndisplayName: Dropped`nbuildTools: [7zip]"
+        $overrides = @{
+            plain        = @{ buildTools = @('7zip') }
+            'other-lab'  = @{ variantOf = 'other'; displayName = 'Other (Lab)'; buildTools = @('7zip') }
+            dropped      = @{ buildTools = @() }
+        }
+        $tools = @(Get-YardstickRecipeBuildTool -RecipesPath $recipes -Overrides $overrides)
+        $tools.Count | Should -Be 1
+        @($tools[0].Recipes | Sort-Object) | Should -Be @('other-lab', 'plain')
     }
 }
 

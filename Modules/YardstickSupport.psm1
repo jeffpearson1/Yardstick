@@ -182,6 +182,8 @@ function Get-YardstickOptionalModule {
 # Yardstick downloads into Tools\<Folder>\<Version> when the machine has no copy.
 # Files come from the publisher's own GitHub releases and are checked against the
 # SHA-256 values pinned here; Unpack turns the downloads into the tool's folder.
+# Files pins every file of that folder the tool needs to run, checked each time
+# the copy is used, so a replaced DLL is caught as surely as a replaced exe.
 # To move to a newer release, change Version, the URIs and every hash together.
 $Script:YardstickBuildTools = [ordered]@{
     '7zip' = [pscustomobject]@{
@@ -194,7 +196,11 @@ $Script:YardstickBuildTools = [ordered]@{
             @{ File = '7zr.exe'; Uri = 'https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe'; Sha256 = 'E80DB2DAD715A6C5ADABE292D31ED54E11F4E9B99CA349827B50573B175891BC' }
             @{ File = '7z2606-x64.exe'; Uri = 'https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe'; Sha256 = '9B697F65ECC2D9B0152F5EE96D72DDE522A7827690349D9307935DACF40F42EC' }
         )
-        ExecutableSha256 = 'DC0493429FE28136FCB177A0E77C9875CBB3B0BFF5F2F8EEBA4DF302E98CEF76'
+        # 7z.exe loads its archive formats (NSIS, MSI, CAB and the rest) from 7z.dll.
+        Files            = [ordered]@{
+            '7z.exe' = 'DC0493429FE28136FCB177A0E77C9875CBB3B0BFF5F2F8EEBA4DF302E98CEF76'
+            '7z.dll' = '500DB9EB17F3C21B729BA41DD02ECFE1823DA05028C7E4BA129084CC74CC364E'
+        }
         # The x64 setup is a 7z self-extracting archive, so the standalone 7zr.exe
         # unpacks it to the full 7z.exe and 7z.dll (which reads NSIS, MSI, CAB and
         # the rest) without running setup or touching the registry.
@@ -226,8 +232,8 @@ function Get-YardstickBuildTool {
     downloading Yardstick's pinned copy into Tools when the machine has none.
 
     .DESCRIPTION
-    Looks in this order: Yardstick's own copy (Tools\<Folder>\<Version>, checked
-    against its pinned SHA-256), the executable directly in Tools, the usual
+    Looks in this order: Yardstick's own copy (Tools\<Folder>\<Version>, each of
+    its pinned files checked against its SHA-256), the executable directly in Tools, the usual
     install folders, then PATH. When none is found and -NoDownload is not set, it
     downloads the pinned release from the publisher, checks every file's SHA-256,
     unpacks it into Tools\<Folder>\<Version> and returns that copy. Nothing is
@@ -263,12 +269,13 @@ function Get-YardstickBuildTool {
         throw "Unknown build tool '$Name'. Known build tools: $((Get-YardstickBuildToolName) -join ', ')."
     }
 
-    $own = Join-Path $ToolsPath (Join-Path $tool.Folder (Join-Path $tool.Version $tool.Executable))
-    if (Test-Path -LiteralPath $own -PathType Leaf) {
-        if ((Get-FileHash -LiteralPath $own -Algorithm SHA256).Hash -ne $tool.ExecutableSha256) {
-            throw "Build machine: '$own' does not match the pinned $($tool.DisplayName) $($tool.Version) release. Delete '$(Split-Path $own -Parent)' and Yardstick downloads it again."
+    $ownFolder = Join-Path $ToolsPath (Join-Path $tool.Folder $tool.Version)
+    if (Test-Path -LiteralPath $ownFolder -PathType Container) {
+        $problem = Get-YardstickBuildToolCopyProblem -Tool $tool -Folder $ownFolder
+        if ($problem) {
+            throw "Build machine: '$ownFolder' does not match the pinned $($tool.DisplayName) $($tool.Version) release ($problem). Delete '$ownFolder' and Yardstick downloads it again."
         }
-        return $own
+        return Join-Path $ownFolder $tool.Executable
     }
 
     $candidates = @(Join-Path $ToolsPath $tool.Executable) + @($tool.Installed | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) })
@@ -285,6 +292,27 @@ function Get-YardstickBuildTool {
         return Install-YardstickBuildToolCopy -Tool $tool -ToolsPath $ToolsPath
     } catch {
         throw "Build machine: $($tool.DisplayName) is not installed, and Yardstick could not download its pinned copy into '$ToolsPath': $($_.Exception.Message)"
+    }
+}
+
+
+function Get-YardstickBuildToolCopyProblem {
+    <#
+    .SYNOPSIS
+    Checks a build tool's folder against the files its release pins. Returns what
+    is wrong, or nothing when every pinned file is there and matches.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][psobject]$Tool,
+        [Parameter(Mandatory)][string]$Folder
+    )
+
+    foreach ($file in $Tool.Files.Keys) {
+        $path = Join-Path $Folder $file
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return "$file is missing" }
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $Tool.Files[$file]) { return "$file does not match its pinned SHA-256" }
     }
 }
 
@@ -311,13 +339,17 @@ function Install-YardstickBuildToolCopy {
     $final = Join-Path $root $Tool.Version
     $work = Join-Path $root ".$($Tool.Version)-$([guid]::NewGuid().ToString('N')).partial"
     New-Item -ItemType Directory -Path $work -Force | Out-Null
+    # Timeouts explicitly: module session state does not inherit the runner's
+    # PSDefaultParameterValues (see Resolve-YardstickIntuneWinAppUtil).
+    # -OperationTimeoutSeconds only exists from PowerShell 7.4, and Yardstick still
+    # supports 7.0, where passing it would fail before any request is made.
+    $timeouts = @{ TimeoutSec = 120 }
+    if ($PSVersionTable.PSVersion -ge [version]'7.4') { $timeouts['OperationTimeoutSeconds'] = 120 }
     try {
         Write-Log "No copy of $($Tool.DisplayName) on this machine; downloading the pinned $($Tool.Version) release into '$final'."
         foreach ($download in $Tool.Downloads) {
             $path = Join-Path $work $download.File
-            # Timeouts explicitly: module session state does not inherit the runner's
-            # PSDefaultParameterValues (see Resolve-YardstickIntuneWinAppUtil).
-            Invoke-WebRequest -Uri $download.Uri -OutFile $path -UseBasicParsing -TimeoutSec 120 -OperationTimeoutSeconds 120 -ErrorAction Stop
+            Invoke-WebRequest -Uri $download.Uri -OutFile $path -UseBasicParsing @timeouts -ErrorAction Stop
             $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
             if ($hash -ne $download.Sha256) {
                 throw "$($download.File) from $($download.Uri) failed SHA-256 validation (expected $($download.Sha256), got $hash)."
@@ -325,18 +357,13 @@ function Install-YardstickBuildToolCopy {
         }
         $unpacked = Join-Path $work 'files'
         & $Tool.Unpack $work $unpacked
-        $exe = Join-Path $unpacked $Tool.Executable
-        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-            throw "The unpacked release has no $($Tool.Executable)."
-        }
-        if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $Tool.ExecutableSha256) {
-            throw "The unpacked $($Tool.Executable) does not match its pinned SHA-256."
-        }
+        $problem = Get-YardstickBuildToolCopyProblem -Tool $Tool -Folder $unpacked
+        if ($problem) { throw "The unpacked release is not the pinned one: $problem." }
         try {
             [IO.Directory]::Move($unpacked, $final)
         } catch {
-            # Another run finished first; use its copy if it is complete.
-            if (-not (Test-Path -LiteralPath (Join-Path $final $Tool.Executable) -PathType Leaf)) { throw }
+            # Another run finished first; use its copy only if it checks out too.
+            if (Get-YardstickBuildToolCopyProblem -Tool $Tool -Folder $final) { throw }
         }
     } finally {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
@@ -349,30 +376,66 @@ function Install-YardstickBuildToolCopy {
 function Get-YardstickRecipeBuildTool {
     <#
     .SYNOPSIS
-    Lists the build tools the recipes declare in buildTools, with the recipes
-    that need each one.
+    Lists the build tools the recipes a run would build declare in buildTools,
+    with the recipes that need each one.
 
     .DESCRIPTION
-    Reads only recipes whose text mentions buildTools, so it is quick on a full
-    recipes folder. A recipe that cannot be parsed is skipped; the schema check
-    reports it. Returns one object per tool: Name and Recipes (file names).
+    Resolves recipes as a run does: the first folder's copy of each id, merged
+    with its base recipe (which may be disabled) and then its overrides, plus the
+    variants the overrides define. Only recipes that could need a tool are parsed
+    (the recipe, its base or one of its override entries mentions buildTools), so
+    it stays quick on a full recipes folder. A recipe or variant that cannot be
+    resolved is skipped; the schema check and the run report it. Returns one
+    object per tool: Name and Recipes (recipe and variant ids).
+
+    .PARAMETER RecipesPath
+    The recipes folder, or several in order of precedence.
+
+    .PARAMETER Overrides
+    The effective overrides, from Import-YardstickEffectiveRecipeOverrides.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string[]]$RecipesPath)
+    param(
+        [Parameter(Mandatory)][string[]]$RecipesPath,
+        [System.Collections.IDictionary]$Overrides = @{}
+    )
+
+    $declares = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in @(Get-YardstickRecipeFile -RecipesPath $RecipesPath -IncludeDisabled)) {
+        if (Select-String -LiteralPath $file.FullName -Pattern '^buildTools\s*:' -Quiet) { [void]$declares.Add($file.BaseName) }
+    }
+    foreach ($id in @($Overrides.Keys)) {
+        if (@($Overrides[$id].Keys) -contains 'buildTools') { [void]$declares.Add([string]$id) }
+    }
+    $variants = @(Get-RecipeVariant -Overrides $Overrides)
 
     $byTool = [ordered]@{}
+    $listed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($file in @(Get-YardstickRecipeFile -RecipesPath $RecipesPath)) {
-        if (-not (Select-String -LiteralPath $file.FullName -Pattern '^buildTools\s*:' -Quiet)) { continue }
+        # As in a run, an id in more than one recipe folder uses the first copy.
+        if (-not $listed.Add($file.BaseName)) { continue }
+        $ids = @($file.BaseName) + @($variants | Where-Object VariantOf -eq $file.BaseName | ForEach-Object Id)
+        $base = Select-String -LiteralPath $file.FullName -Pattern '^base\s*:\s*[''"]?([^''"\s#]+)' | Select-Object -First 1
+        $baseId = if ($base) { $base.Matches[0].Groups[1].Value }
+        if (-not (@($ids) + @($baseId) | Where-Object { $_ -and $declares.Contains($_) })) { continue }
         try {
             $recipe = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Yaml
+            $recipe = Merge-RecipeWithBase -Recipe $recipe -RecipesPath $RecipesPath
         } catch {
             continue
         }
-        foreach ($name in @($recipe['buildTools'])) {
-            if ([string]::IsNullOrWhiteSpace([string]$name)) { continue }
-            $key = ([string]$name).ToLowerInvariant()
-            if (-not $byTool.Contains($key)) { $byTool[$key] = [System.Collections.Generic.List[string]]::new() }
-            $byTool[$key].Add($file.BaseName)
+        foreach ($id in $ids) {
+            try {
+                $resolved = Resolve-RecipeOverride -Recipe $recipe -Id $id -Overrides $Overrides
+            } catch {
+                continue
+            }
+            foreach ($name in @($resolved['buildTools'])) {
+                if ([string]::IsNullOrWhiteSpace([string]$name)) { continue }
+                $key = ([string]$name).ToLowerInvariant()
+                if (-not $byTool.Contains($key)) { $byTool[$key] = [System.Collections.Generic.List[string]]::new() }
+                if (-not $byTool[$key].Contains($id)) { $byTool[$key].Add($id) }
+            }
         }
     }
     foreach ($key in $byTool.Keys) {

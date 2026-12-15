@@ -695,7 +695,10 @@ function Invoke-PrerequisitesStep {
     # one gets Yardstick's pinned copy in Tools now rather than in the middle of a run.
     $declaredTools = @()
     try {
-        $declaredTools = @(Get-YardstickRecipeBuildTool -RecipesPath @(Get-YardstickRecipeSearchPath -Preferences $prefs -ProjectRoot $Root))
+        # The overrides a run applies, since one can add buildTools or define a variant.
+        $sharedOverridesPath = if ($prefs.syncSharedContent -eq $true) { Get-YardstickSharedRecipeOverridesCachePath -ProjectRoot $Root }
+        $overrides = (Import-YardstickEffectiveRecipeOverrides -Path (Get-YardstickRecipeOverridesPath -ProjectRoot $Root) -SharedPath $sharedOverridesPath).Overrides
+        $declaredTools = @(Get-YardstickRecipeBuildTool -RecipesPath @(Get-YardstickRecipeSearchPath -Preferences $prefs -ProjectRoot $Root) -Overrides $overrides)
     } catch {
         Write-YardstickSetupStatus "Could not read which build tools the recipes need: $($_.Exception.Message)" -Level Warn
     }

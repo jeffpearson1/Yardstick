@@ -528,7 +528,10 @@ if (Test-Path -LiteralPath $toolPath -PathType Leaf) {
 # Build tools the recipes declare (buildTools). Only looked for: a missing one is
 # downloaded the first time a recipe that needs it runs.
 try {
-    $declaredTools = @(Get-YardstickRecipeBuildTool -RecipesPath $recipeSearchPaths)
+    # The overrides read above, when they could be read: one can add buildTools or
+    # define a variant.
+    $buildToolOverrides = if ($overrides -is [System.Collections.IDictionary]) { $overrides } else { @{} }
+    $declaredTools = @(Get-YardstickRecipeBuildTool -RecipesPath $recipeSearchPaths -Overrides $buildToolOverrides)
 } catch {
     $declaredTools = @()
     Add-Check 'Build tools' Warn "Could not read which build tools the recipes need: $($_.Exception.Message)"
