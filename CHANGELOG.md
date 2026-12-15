@@ -68,6 +68,11 @@ All notable changes to Yardstick are recorded here. Versions follow
   the pre-download script, after the run is recorded, and a failure is reported
   under Download.
 
+- **Getting IntuneWinAppUtil.exe works on PowerShell 7.0 to 7.3.** The download
+  passed `-OperationTimeoutSeconds`, which only exists from PowerShell 7.4, so on
+  an older supported version it failed before making any request. It is now
+  passed only on 7.4 and later.
+
 - **Pointing `SharedRecipeOverrides` at another file no longer mixes up the two.**
   The sync state and the synced copy kept describing the old shared file, so the
   first sync with the new one could remove local fields that the new file simply
