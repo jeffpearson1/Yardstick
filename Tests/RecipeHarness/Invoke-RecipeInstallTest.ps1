@@ -461,6 +461,11 @@ function Test-Recipe {
         # and corrupt the result object.
         $recipeScriptLog = Join-Path $logRoot 'recipe-scripts.log'
         $sw = [Diagnostics.Stopwatch]::StartNew()
+        # Build tools the recipe declares, fetched before the vendor is contacted,
+        # as a Yardstick run does. A missing tool throws "Build machine: ...".
+        foreach ($buildTool in @($recipe['buildTools'] | Where-Object { $_ })) {
+            $null = Get-YardstickBuildTool -Name $buildTool -ToolsPath $script:Tools
+        }
         if ($recipe.ContainsKey('urlRedirects') -and $recipe['urlRedirects'] -eq $true -and $url) {
             $response = Invoke-WebRequest -Uri $url -Method Head -MaximumRedirection 10
             $url = $response.BaseResponse.RequestMessage.RequestUri.AbsoluteUri

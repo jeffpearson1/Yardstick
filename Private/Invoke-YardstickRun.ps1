@@ -1227,7 +1227,10 @@ function Set-ScriptVariables {
     )
 
     # Set all variables from default preferences and the application recipe
-    $Script:Url = if ($Parameters.urlRedirects -eq $true) {Get-RedirectedUrl $Parameters.url} else {$Parameters.url}
+    # Redirects are followed later, just before the pre-download script, so that no
+    # check that skips or fails the recipe beforehand has contacted the vendor.
+    $Script:Url = $Parameters.url
+    $Script:UrlRedirects = $Parameters.urlRedirects -eq $true
     $Script:Id = $Parameters.id
     $Script:Version = $Parameters.version
     $Script:FileDetectionVersion = $Parameters.fileDetectionVersion
@@ -1248,6 +1251,9 @@ function Set-ScriptVariables {
     # a URL or download script. See Get-YardstickDropboxPayload.
     $Script:ManualDownload = if ($null -ne $Parameters.manualDownload) { [bool]$Parameters.manualDownload } else { $false }
     $Script:ManualDownloadFolder = if ($Parameters.manualDownloadFolder) { $Parameters.manualDownloadFolder } else { $Parameters.id }
+
+    # Tools the recipe needs on the build machine, such as 7zip (see Get-YardstickBuildTool).
+    $Script:BuildTools = @($Parameters.buildTools | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
 
     # Days to wait between runs, for vendors that throttle repeated requests.
     $Script:MinRunInterval = if ($null -ne $Parameters.minRunInterval) { [int]$Parameters.minRunInterval } else { 0 }
@@ -2049,11 +2055,49 @@ while ($RecipePass.Count -gt 0) {
                 continue
             }
 
+            # Get the build tools the recipe declares now, downloading Yardstick's pinned
+            # copy into Tools if the machine has none. A tool that cannot be had fails
+            # the recipe before it contacts the vendor, with a message that names the
+            # machine rather than the recipe, and before the run is recorded, so a
+            # throttled vendor's interval is not used up.
+            if ($Script:BuildTools.Count -gt 0) {
+                Set-YardstickWatchdogStage -Stage 'Build Tools'
+                $buildToolProblem = $null
+                foreach ($buildTool in $Script:BuildTools) {
+                    try {
+                        $buildToolPath = Get-YardstickBuildTool -Name $buildTool -ToolsPath $Tools
+                        Write-Log "Build tool ${buildTool}: $buildToolPath" -Level Detail
+                    } catch {
+                        $buildToolProblem = $_.Exception.Message
+                        break
+                    }
+                }
+                if ($buildToolProblem) {
+                    Add-FailedApplication -ApplicationId $AppId_Processing -DisplayName $CurrentDisplayName -Version "Unknown" `
+                        -ErrorMessage $buildToolProblem -FailureStage "Build Tools"
+                    continue
+                }
+            }
+
             if ($Script:MinRunInterval -gt 0 -and -not $IsDeferredReplay) {
                 try {
                     Set-YardstickRecipeLastRun -Path $RecipeRunHistoryPath -Id $AppId_Processing
                 } catch {
                     Write-Log "Could not record this run in ${RecipeRunHistoryPath}: $($_.Exception.Message)" -Level Warning
+                }
+            }
+
+            # Follow the recipe's URL redirects. This is the first time a run contacts
+            # the vendor, so it comes after every check that can skip or fail the
+            # recipe and after the run is recorded against minRunInterval.
+            if ($Script:UrlRedirects -and $Script:Url) {
+                Set-YardstickWatchdogStage -Stage 'Download'
+                try {
+                    $Script:Url = Get-RedirectedUrl $Script:Url
+                } catch {
+                    Add-FailedApplication -ApplicationId $AppId_Processing -DisplayName $CurrentDisplayName -Version "Unknown" `
+                        -ErrorMessage "Could not follow the redirects from $($Script:Url): $(Format-YardstickErrorRecord $_)" -FailureStage "Download"
+                    continue
                 }
             }
 

@@ -7,6 +7,17 @@ All notable changes to Yardstick are recorded here. Versions follow
 
 ### Added
 
+- **Recipes can declare the build tools they need.** `buildTools: [7zip]` makes
+  Yardstick get 7-Zip before the recipe contacts the vendor, and
+  `Get-YardstickBuildTool 7zip -ToolsPath $Tools` returns its path. A machine
+  without 7-Zip gets a pinned copy of 7-Zip 26.06 from the developer's GitHub
+  releases, checked against SHA-256 values pinned in Yardstick and unpacked into
+  `Tools\7-Zip\26.06`; nothing is installed. If the tool can't be had, the recipe
+  fails at the new **Build Tools** stage with a `Build machine:` message instead of
+  partway through its scripts. The recipe test harness does the same.
+  `Install-Yardstick.ps1 -Step Prerequisites` downloads the tools the recipes
+  declare, and `Test-YardstickSetup.ps1` reports them.
+
 - **Local override deletions can reach the shared file.** With
   `syncOverrideDeletions: true` (and `syncSharedContent` on), a field or entry
   deleted from `Local\recipeOverrides.yaml` is deleted from the
@@ -48,6 +59,14 @@ All notable changes to Yardstick are recorded here. Versions follow
   interrupted upload` in the details.
 
 ### Fixed
+
+- **A recipe with `urlRedirects: true` no longer contacts the vendor before it is
+  due.** The redirects were followed while the recipe's settings were read, before
+  the `minRunInterval` check, the Intune check and the build tools, so a recipe
+  skipped for its interval still asked the vendor's site, and a redirect that
+  failed was reported under General Processing. They are now followed just before
+  the pre-download script, after the run is recorded, and a failure is reported
+  under Download.
 
 - **Pointing `SharedRecipeOverrides` at another file no longer mixes up the two.**
   The sync state and the synced copy kept describing the old shared file, so the
