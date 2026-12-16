@@ -11,9 +11,11 @@
 # (Un.onInit has no SetSilent), but because we place the files ourselves we also remove them
 # ourselves rather than relying on uninstgs.exe.
 #
-# BUILD PREREQUISITE: 7-Zip must be installed on the machine that builds this package.
+# The build needs 7-Zip, declared in buildTools: Yardstick uses an installed copy or downloads
+# its pinned one into Tools, so the build machine does not need 7-Zip installed.
 url: https://github.com/ArtifexSoftware/ghostpdl-downloads/releases
 urlRedirects: false
+buildTools: [7zip]
 preDownloadScript: |
   using module .\Modules\VersionPro.psm1
   $release = Invoke-YardstickGitHubApi 'https://api.github.com/repos/ArtifexSoftware/ghostpdl-downloads/releases/latest'
@@ -44,17 +46,8 @@ postDownloadScript: |
 
   # Expand the NSIS archive next to the installer so the payload ships inside the package.
   # 7-Zip does not auto-detect an NSIS archive inside a PE, so -tnsis is required.
-  $sevenZip = @(
-    (Join-Path $env:ProgramFiles '7-Zip\7z.exe'),
-    (Join-Path ${env:ProgramFiles(x86)} '7-Zip\7z.exe')
-  ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-  if (-not $sevenZip) {
-    $command = Get-Command '7z.exe' -ErrorAction SilentlyContinue
-    if ($command) { $sevenZip = $command.Source }
-  }
-  if (-not $sevenZip) {
-    throw 'Ghostscript packaging requires 7-Zip on the build machine (Ghostscript 10.01+ cannot be installed silently, so its NSIS payload must be expanded at build time). Install 7-Zip and rebuild.'
-  }
+  # buildTools: [7zip] has Yardstick get 7-Zip before the run reaches this script.
+  $sevenZip = Get-YardstickBuildTool 7zip -ToolsPath $Tools
 
   $payloadDir = Join-Path (Get-Location) 'ghostscript-payload'
   Remove-Item -LiteralPath $payloadDir -Recurse -Force -ErrorAction SilentlyContinue
