@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "actilife",
+  "recipePath": "Recipes/actilife.yaml",
+  "recipeSha256": "5ba996a748ce0421dc9f1516b46fa75988f40dd3244ce62337b0ce91c82d573a",
+  "validated": true,
+  "verdict": "ValidatedWithWarnings",
+  "reason": "",
+  "testedAt": "2026-12-15T22:46:51Z",
+  "studioVersion": "0.16.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "ActiLife7.3.3Setup.exe",
+    "version": "7.3.3",
+    "sha256": "3CCF3249BEA2A36B53E96987FF5B971D7A278D2C3BE1FA0E20D18E71DA81717B",
+    "signer": "CN=ActiGraph L.L.C., O=ActiGraph L.L.C., L=Pensacola, S=Florida, C=US"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "ActiLife7.3.3Setup.exe v7.3.3 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (script: exit=1 stdout='Not Detected')"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\install.ps1'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=0 stdout='Detected'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\uninstall.ps1'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=1 stdout='Not Detected'"
+    },
+    {
+      "name": "Residue",
+      "status": "Warn",
+      "detail": "0 ARP entries and 2 directories remain"
+    }
+  ]
+}
