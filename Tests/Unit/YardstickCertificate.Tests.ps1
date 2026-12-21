@@ -89,6 +89,13 @@ Describe 'Find-YardstickCertificate' {
         { Find-YardstickCertificate -Thumbprint $expired.Thumbprint } | Should -Throw '*expired on*'
         (Find-YardstickCertificate -Thumbprint $expired.Thumbprint -AllowExpired).Thumbprint | Should -Be $expired.Thumbprint
     }
+
+    It 'rejects a certificate that is not valid yet, even when expired ones are allowed' {
+        $future = New-TestCertificate -ValidFromDays 2 -ValidToDays 30
+        Mock Get-YardstickStoreCertificate -ModuleName YardstickCertificate { $future }
+        { Find-YardstickCertificate -Thumbprint $future.Thumbprint } | Should -Throw '*is not valid until*'
+        { Find-YardstickCertificate -Thumbprint $future.Thumbprint -AllowExpired } | Should -Throw '*is not valid until*'
+    }
 }
 
 Describe 'New-YardstickCertificateAssertion' {
@@ -103,7 +110,8 @@ Describe 'New-YardstickCertificateAssertion' {
     It 'names the certificate by its SHA-1 thumbprint in an RS256 header' {
         $script:Header.alg | Should -Be 'RS256'
         $script:Header.typ | Should -Be 'JWT'
-        [Convert]::ToHexString((ConvertFrom-Base64Url $script:Header.x5t)) | Should -Be $script:Thumbprint
+        # BitConverter rather than Convert.ToHexString, which needs .NET 5 (PowerShell 7.1+).
+        [BitConverter]::ToString((ConvertFrom-Base64Url $script:Header.x5t)).Replace('-', '') | Should -Be $script:Thumbprint
     }
 
     It 'carries the claims Entra requires for a client assertion' {

@@ -97,7 +97,7 @@ function Find-YardstickCertificate {
 
     .PARAMETER AllowExpired
     Return an expired certificate instead of throwing, so its expiry date can be
-    reported.
+    reported. A certificate that is not valid yet is still rejected.
     #>
     [CmdletBinding()]
     param(
@@ -124,14 +124,12 @@ function Find-YardstickCertificate {
     if (-not $certificate.HasPrivateKey) {
         throw "$where has no private key. Import the .pfx (not the .cer) on this computer."
     }
-    if (-not $AllowExpired) {
-        $now = Get-Date
-        if ($certificate.NotAfter -lt $now) {
-            throw "$where expired on $($certificate.NotAfter.ToString('yyyy-MM-dd')). Create a new certificate, upload it to the app registration and run .\Set-YardstickCredential.ps1 -CertificateThumbprint <new thumbprint>."
-        }
-        if ($certificate.NotBefore -gt $now) {
-            throw "$where is not valid until $($certificate.NotBefore.ToString('yyyy-MM-dd HH:mm'))."
-        }
+    $now = Get-Date
+    if (-not $AllowExpired -and $certificate.NotAfter -lt $now) {
+        throw "$where expired on $($certificate.NotAfter.ToString('yyyy-MM-dd')). Create a new certificate, upload it to the app registration and run .\Set-YardstickCredential.ps1 -CertificateThumbprint <new thumbprint>."
+    }
+    if ($certificate.NotBefore -gt $now) {
+        throw "$where is not valid until $($certificate.NotBefore.ToString('yyyy-MM-dd HH:mm'))."
     }
 
     $rsa = $null
