@@ -1764,14 +1764,16 @@ if ($NoDelete) { $RunParametersArray += "-NoDelete" }
 if ($Repair) { $RunParametersArray += "-Repair" }
 $RunParameters = $RunParametersArray -join " "
 
-# Authenticate up front so a bad or expired secret fails before any packaging work,
-# then check how much life the secret has left.
+# Authenticate up front so a bad or expired secret or certificate fails before any
+# packaging work, then check how much life it has left.
 try {
     Connect-YardstickGraph
     $Script:IntuneCredential = Update-YardstickSecretExpiration -Credential $Script:IntuneCredential
 } catch {
     Write-Log "Could not authenticate to Microsoft Graph: $_" -Level Error
-    if (-not (Test-YardstickFederatedCredential $Script:IntuneCredential)) {
+    if (Test-YardstickCertificateCredential $Script:IntuneCredential) {
+        Write-Log "If the certificate was replaced, store the new thumbprint with .\Set-YardstickCredential.ps1 -CertificateThumbprint."
+    } elseif (-not (Test-YardstickFederatedCredential $Script:IntuneCredential)) {
         Write-Log "If the client secret was rotated, store the new one with .\Set-YardstickCredential.ps1."
     }
     exit 1

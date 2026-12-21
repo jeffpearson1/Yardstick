@@ -105,13 +105,17 @@ developmentOnly: false
 # Credential Manager, encrypted for the account that runs Yardstick. Populate them
 # with .\Install-Yardstick.ps1 -Step AppRegistration (creates the app registration
 # for you) or .\Set-YardstickCredential.ps1 (for an app you created yourself).
+# To sign in with a certificate instead of a client secret, run
+# .\Set-YardstickCredential.ps1 -CertificateThumbprint <thumbprint>; see
+# Docs\CertificateAuth.md.
 # If the legacy TenantID/ClientId/ClientSecret keys are still present below,
 # Yardstick migrates them into Credential Manager on the next run and then asks you
 # to delete them from this file.
 #
 # Credential Manager target name used to store the app registration credentials.
 credentialTarget: "Yardstick:IntuneGraph"
-# Warn (and email the admin) when the client secret expires within this many days.
+# Warn (and email the admin) when the client secret or certificate expires within
+# this many days.
 credentialExpirationWarningDays: 30
 # Minimum hours between repeat expiration emails, so frequent runs do not spam.
 credentialExpirationEmailIntervalHours: 24

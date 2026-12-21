@@ -7,6 +7,17 @@ All notable changes to Yardstick are recorded here. Versions follow
 
 ### Added
 
+- **Yardstick can sign in with a certificate instead of a client secret.**
+  `.\Set-YardstickCredential.ps1 -CertificateThumbprint <thumbprint>` stores the
+  thumbprint of a certificate whose public key is uploaded to the app registration.
+  Yardstick then signs a short-lived client assertion with the certificate's private
+  key, found in `Cert:\CurrentUser\My` or `Cert:\LocalMachine\My`, so no secret is
+  stored and the key can be non-exportable. A missing or unusable certificate stops
+  the run before any packaging. Expiry warnings and the expiry email use the
+  certificate's expiry date. `Test-YardstickSetup.ps1` checks that the certificate
+  is present and that its private key can be used. Stored client secrets keep
+  working unchanged. See [Certificate credentials](Docs/CertificateAuth.md).
+
 - **Recipes can declare the build tools they need.** `buildTools: [7zip]` makes
   Yardstick get 7-Zip before the recipe contacts the vendor, and
   `Get-YardstickBuildTool 7zip -ToolsPath $Tools` returns its path. A machine

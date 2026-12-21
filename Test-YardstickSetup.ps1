@@ -417,17 +417,34 @@ if ($developmentOnly) {
                 Add-Check 'Credential' Fail "No Intune credential '$target' is stored for $env:USERNAME. Run .\Install-Yardstick.ps1 -Step AppRegistration as this user."
             }
         } else {
-            Add-Check 'Credential' OK "Credential '$target' (app $($credential.ClientID), tenant $($credential.TenantID))"
+            $isCertificate = Test-YardstickCertificateCredential $credential
+            $authText = if ($isCertificate) { "certificate $($credential.CertificateThumbprint)" } else { 'client secret' }
+            Add-Check 'Credential' OK "Credential '$target' (app $($credential.ClientID), tenant $($credential.TenantID), $authText)"
 
+            if ($isCertificate) {
+                try {
+                    $certificate = Find-YardstickCertificate -Thumbprint $credential.CertificateThumbprint -AllowExpired
+                    # Signing proves this account can use the private key, without calling Entra.
+                    New-YardstickCertificateAssertion -Certificate $certificate -ClientID $credential.ClientID -Audience 'urn:yardstick:setup-check' | Out-Null
+                    Add-Check 'Certificate' OK "$(Get-YardstickCertificateLocation -Certificate $certificate); $env:USERNAME can sign with its private key."
+                    $credential = Update-YardstickSecretExpiration -Credential $credential
+                } catch {
+                    Add-Check 'Certificate' Fail $_.Exception.Message
+                }
+            }
+
+            $expiryCheck = if ($isCertificate) { 'Certificate expiry' } else { 'Secret expiry' }
+            $expiryName = if ($isCertificate) { 'certificate' } else { 'client secret' }
+            $renew = if ($isCertificate) { 'Create a new certificate, upload it to the app registration and run .\Set-YardstickCredential.ps1 -CertificateThumbprint <new thumbprint>.' } else { 'Run .\Install-Yardstick.ps1 -Step AppRegistration to create a new one.' }
             $expiry = Test-YardstickSecretExpiration -Credential $credential -Preferences $prefs -NoEmail
             if (-not $expiry.ExpiresOn) {
-                Add-Check 'Secret expiry' Warn "The client secret's expiry date is not known, so Yardstick cannot warn before it expires. Run .\Set-YardstickCredential.ps1 to record it."
+                Add-Check $expiryCheck Warn "The $expiryName's expiry date is not known, so Yardstick cannot warn before it expires. Run .\Set-YardstickCredential.ps1 to record it."
             } elseif ($expiry.IsExpired) {
-                Add-Check 'Secret expiry' Fail "The client secret expired on $($expiry.ExpiresOn.ToString('yyyy-MM-dd')). Run .\Install-Yardstick.ps1 -Step AppRegistration to create a new one."
+                Add-Check $expiryCheck Fail "The $expiryName expired on $($expiry.ExpiresOn.ToString('yyyy-MM-dd')). $renew"
             } elseif ($expiry.IsExpiring) {
-                Add-Check 'Secret expiry' Warn "The client secret expires in $($expiry.DaysRemaining) day(s), on $($expiry.ExpiresOn.ToString('yyyy-MM-dd'))."
+                Add-Check $expiryCheck Warn "The $expiryName expires in $($expiry.DaysRemaining) day(s), on $($expiry.ExpiresOn.ToString('yyyy-MM-dd'))."
             } else {
-                Add-Check 'Secret expiry' OK "The client secret expires on $($expiry.ExpiresOn.ToString('yyyy-MM-dd')) ($($expiry.DaysRemaining) days)."
+                Add-Check $expiryCheck OK "The $expiryName expires on $($expiry.ExpiresOn.ToString('yyyy-MM-dd')) ($($expiry.DaysRemaining) days)."
             }
         }
     }
@@ -439,8 +456,8 @@ if ($developmentOnly) {
         } else {
             $roles = $null
             try {
-                $roles = @(Get-YardstickAppTokenRoles -TenantId $credential.TenantID -ClientId $credential.ClientID -ClientSecret $credential.ClientSecret)
-                Add-Check 'Graph sign-in' OK $(if ($federatedIdentity) { 'Signed in to Microsoft Graph with workload identity federation.' } else { 'Signed in to Microsoft Graph with the stored credential.' })
+                $roles = @(Get-YardstickAppTokenRoles -TenantId $credential.TenantID -ClientId $credential.ClientID -ClientSecret $credential.ClientSecret -CertificateThumbprint $credential.CertificateThumbprint)
+                Add-Check 'Graph sign-in' OK $(if ($federatedIdentity) { 'Signed in to Microsoft Graph with workload identity federation.' } else { "Signed in to Microsoft Graph with the stored $authText." })
             } catch {
                 Add-Check 'Graph sign-in' Fail "Could not sign in to Microsoft Graph: $($_.Exception.Message)"
             }

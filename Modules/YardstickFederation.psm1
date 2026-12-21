@@ -232,19 +232,22 @@ function Get-YardstickFederatedCredential {
     if (-not $identity) { return $null }
 
     $credential = [pscustomobject]@{
-        Target          = $null
-        TenantID        = $identity.TenantID
-        ClientID        = $identity.ClientID
-        ClientSecret    = $null
-        SecretExpiresOn = $null
-        LastNotifiedOn  = $null
-        Federated       = $true
-        Provider        = $identity.Provider
+        Target                = $null
+        TenantID              = $identity.TenantID
+        ClientID              = $identity.ClientID
+        AuthType              = 'Federated'
+        ClientSecret          = $null
+        CertificateThumbprint = $null
+        SecretExpiresOn       = $null
+        LastNotifiedOn        = $null
+        Federated             = $true
+        Provider              = $identity.Provider
     }
 
     $Global:TenantID = $credential.TenantID
     $Global:ClientID = $credential.ClientID
     $Global:ClientSecret = $null
+    $Global:CertificateThumbprint = $null
     $Global:YardstickCredential = $credential
 
     Write-Log "Using workload identity federation ($(Get-YardstickFederatedSourceDescription -Identity $identity)) for app $($credential.ClientID). No client secret is loaded." -NoContext
@@ -563,6 +566,10 @@ function Invoke-YardstickFederatedTokenRequest {
 
 
 Export-ModuleMember -Function @(
+    # Shared with YardstickCertificate.psm1, which sends its own client assertion.
+    'Invoke-FederationRestMethod',
+    'Get-FederationErrorStatusCode',
+    'Get-FederationErrorDetail',
     'Get-YardstickFederatedIdentity',
     'Get-YardstickFederatedCredential',
     'Get-YardstickFederatedSourceDescription',

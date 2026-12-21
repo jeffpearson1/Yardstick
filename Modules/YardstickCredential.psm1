@@ -12,6 +12,11 @@ small JSON document as the credential blob:
 
     { "tenantId": "...", "clientSecret": "...", "secretExpiresOn": "...", "lastNotifiedOn": "..." }
 
+A certificate credential stores the certificate's thumbprint instead of a secret
+("clientSecret": null, "certificateThumbprint": "..."), and its expiration is the
+certificate's NotAfter date. The certificate itself, with its private key, stays
+in the Windows certificate store; see YardstickCertificate.psm1.
+
 Generic credentials are encrypted by Windows under the storing user's profile,
 so only that user (on that machine) can read them back.
 
@@ -46,6 +51,15 @@ $Script:CredNotFound = 1168
 # No -Force, so an already-loaded copy is reused.
 Import-Module (Join-Path $PSScriptRoot 'YardstickLog.psm1')
 Import-Module (Join-Path $PSScriptRoot 'YardstickFederation.psm1')
+Import-Module (Join-Path $PSScriptRoot 'YardstickCertificate.psm1')
+
+
+function Get-YardstickCredentialKind {
+    # What the credential signs in with, for operator-facing messages.
+    param($InputObject)
+    if (Test-YardstickCertificateCredential $InputObject) { return 'certificate' }
+    return 'client secret'
+}
 
 
 function Write-CredentialLog {
@@ -279,8 +293,10 @@ function Get-YardstickIntuneCredential {
     Credential Manager target name. Defaults to "Yardstick:IntuneGraph".
 
     .OUTPUTS
-    PSCustomObject with Target, TenantID, ClientID, ClientSecret, SecretExpiresOn
-    and LastNotifiedOn, or $null when no credential is stored.
+    PSCustomObject with Target, TenantID, ClientID, AuthType ('Secret' or
+    'Certificate'), ClientSecret, CertificateThumbprint, SecretExpiresOn and
+    LastNotifiedOn, or $null when no credential is stored. SecretExpiresOn is the
+    certificate's expiry for a certificate credential.
     #>
     [CmdletBinding()]
     param(
@@ -297,6 +313,7 @@ function Get-YardstickIntuneCredential {
 
     $tenantId = $null
     $clientSecret = $null
+    $thumbprint = $null
     $expiresOn = $null
     $lastNotified = $null
 
@@ -308,9 +325,10 @@ function Get-YardstickIntuneCredential {
             $payload = $null
         }
 
-        if ($payload -and $payload.PSObject.Properties['clientSecret']) {
+        if ($payload -and ($payload.PSObject.Properties['clientSecret'] -or $payload.PSObject.Properties['certificateThumbprint'])) {
             $tenantId = [string]$payload.tenantId
-            $clientSecret = [string]$payload.clientSecret
+            $clientSecret = if ($payload.PSObject.Properties['clientSecret'] -and $payload.clientSecret) { [string]$payload.clientSecret } else { $null }
+            $thumbprint = if ($payload.PSObject.Properties['certificateThumbprint'] -and $payload.certificateThumbprint) { [string]$payload.certificateThumbprint } else { $null }
             $expiresOn = ConvertTo-CredentialDateTime $payload.secretExpiresOn
             $lastNotified = ConvertTo-CredentialDateTime $payload.lastNotifiedOn
         } else {
@@ -320,12 +338,14 @@ function Get-YardstickIntuneCredential {
     }
 
     return [PSCustomObject]@{
-        Target          = $Target
-        TenantID        = $tenantId
-        ClientID        = if ([string]::IsNullOrWhiteSpace($userName)) { $null } else { $userName.Trim() }
-        ClientSecret    = $clientSecret
-        SecretExpiresOn = $expiresOn
-        LastNotifiedOn  = $lastNotified
+        Target                = $Target
+        TenantID              = $tenantId
+        ClientID              = if ([string]::IsNullOrWhiteSpace($userName)) { $null } else { $userName.Trim() }
+        AuthType              = if ($thumbprint) { 'Certificate' } else { 'Secret' }
+        ClientSecret          = $clientSecret
+        CertificateThumbprint = $thumbprint
+        SecretExpiresOn       = $expiresOn
+        LastNotifiedOn        = $lastNotified
     }
 }
 
@@ -345,10 +365,15 @@ function Set-YardstickIntuneCredential {
     App registration application (client) ID.
 
     .PARAMETER ClientSecret
-    Client secret value. Accepts a String or SecureString.
+    Client secret value. Accepts a String or SecureString. Give this or
+    -CertificateThumbprint, not both.
+
+    .PARAMETER CertificateThumbprint
+    Thumbprint of the certificate to sign in with instead of a client secret.
 
     .PARAMETER SecretExpiresOn
-    Optional expiration date of the client secret.
+    Optional expiration date of the client secret. For a certificate it defaults to
+    the certificate's NotAfter date when the certificate is in the store.
 
     .PARAMETER LastNotifiedOn
     Optional timestamp of the last expiration notification, used to throttle email.
@@ -365,9 +390,9 @@ function Set-YardstickIntuneCredential {
         [ValidateNotNullOrEmpty()]
         [string]$ClientID,
 
-        [Parameter(Mandatory = $true)]
-        [ValidateNotNull()]
         $ClientSecret,
+
+        [string]$CertificateThumbprint,
 
         [Nullable[datetime]]$SecretExpiresOn,
 
@@ -377,15 +402,34 @@ function Set-YardstickIntuneCredential {
     Initialize-YardstickCredentialType
 
     $plainSecret = ConvertTo-PlainSecret $ClientSecret
-    if ([string]::IsNullOrWhiteSpace($plainSecret)) {
-        throw "ClientSecret cannot be empty."
+    $hasSecret = -not [string]::IsNullOrWhiteSpace($plainSecret)
+    $hasThumbprint = -not [string]::IsNullOrWhiteSpace($CertificateThumbprint)
+    if ($hasSecret -and $hasThumbprint) {
+        throw "Give either a ClientSecret or a CertificateThumbprint, not both."
+    }
+    if (-not $hasSecret -and -not $hasThumbprint) {
+        throw "ClientSecret cannot be empty (or give a CertificateThumbprint)."
+    }
+
+    $thumbprint = $null
+    if ($hasThumbprint) {
+        $plainSecret = $null
+        $thumbprint = ConvertTo-YardstickCertificateThumbprint $CertificateThumbprint
+        if (-not $SecretExpiresOn) {
+            try {
+                $SecretExpiresOn = (Find-YardstickCertificate -Thumbprint $thumbprint -AllowExpired).NotAfter
+            } catch {
+                Write-CredentialLog "Could not read the expiry date of certificate ${thumbprint}: $($_.Exception.Message)" -Warning
+            }
+        }
     }
 
     $payload = [ordered]@{
-        tenantId        = $TenantID.Trim()
-        clientSecret    = $plainSecret
-        secretExpiresOn = if ($SecretExpiresOn) { ([datetime]$SecretExpiresOn).ToUniversalTime().ToString('o') } else { $null }
-        lastNotifiedOn  = if ($LastNotifiedOn) { ([datetime]$LastNotifiedOn).ToUniversalTime().ToString('o') } else { $null }
+        tenantId              = $TenantID.Trim()
+        clientSecret          = $plainSecret
+        certificateThumbprint = $thumbprint
+        secretExpiresOn       = if ($SecretExpiresOn) { ([datetime]$SecretExpiresOn).ToUniversalTime().ToString('o') } else { $null }
+        lastNotifiedOn        = if ($LastNotifiedOn) { ([datetime]$LastNotifiedOn).ToUniversalTime().ToString('o') } else { $null }
     }
 
     $blob = $payload | ConvertTo-Json -Compress
@@ -442,6 +486,10 @@ function Register-YardstickIntuneCredential {
     .PARAMETER ClientID
     Pre-fills the client ID prompt.
 
+    .PARAMETER CertificateThumbprint
+    Store a certificate credential with this thumbprint instead of asking whether
+    to use a client secret or a certificate.
+
     .OUTPUTS
     The stored credential object.
     #>
@@ -449,7 +497,8 @@ function Register-YardstickIntuneCredential {
     param(
         [string]$Target = $Script:DefaultCredentialTarget,
         [string]$TenantID,
-        [string]$ClientID
+        [string]$ClientID,
+        [string]$CertificateThumbprint
     )
 
     Write-Host ""
@@ -467,6 +516,29 @@ function Register-YardstickIntuneCredential {
     $clientInput = Read-Host $clientPrompt
     if ([string]::IsNullOrWhiteSpace($clientInput)) { $clientInput = $ClientID }
     if ([string]::IsNullOrWhiteSpace($clientInput)) { throw "A Client ID is required." }
+
+    if (-not $CertificateThumbprint) {
+        $method = Read-Host "Sign in with a client secret (S) or a certificate (C)? [S]"
+        if ($method -match '^\s*c') {
+            $candidates = @(Get-YardstickClientCertificate)
+            if ($candidates.Count -gt 0) {
+                Write-Host "Certificates with a private key in Cert:\CurrentUser\My:" -ForegroundColor DarkGray
+                foreach ($candidate in $candidates) {
+                    Write-Host ("  {0}  {1}  (expires {2})" -f $candidate.Thumbprint, $candidate.Subject, $candidate.NotAfter.ToString('yyyy-MM-dd')) -ForegroundColor DarkGray
+                }
+            }
+            $CertificateThumbprint = Read-Host "Certificate thumbprint"
+            if ([string]::IsNullOrWhiteSpace($CertificateThumbprint)) { throw "A certificate thumbprint is required." }
+        }
+    }
+
+    if ($CertificateThumbprint) {
+        $certificate = Find-YardstickCertificate -Thumbprint $CertificateThumbprint
+        Write-Host "Using certificate $(Get-YardstickCertificateLocation -Certificate $certificate)." -ForegroundColor DarkGray
+        Set-YardstickIntuneCredential -Target $Target -TenantID $tenantInput -ClientID $clientInput -CertificateThumbprint $certificate.Thumbprint -SecretExpiresOn $certificate.NotAfter
+        Write-Host ""
+        return Get-YardstickIntuneCredential -Target $Target
+    }
 
     $secureSecret = Read-Host "Client Secret" -AsSecureString
     if (-not $secureSecret -or $secureSecret.Length -eq 0) { throw "A Client Secret is required." }
@@ -503,7 +575,8 @@ function Initialize-YardstickIntuneCredential {
          are migrated into Credential Manager and then flagged for removal.
       3. An interactive prompt, unless -NoPrompt is specified.
 
-    Sets $Global:TenantID, $Global:ClientID and $Global:ClientSecret so
+    Sets $Global:TenantID, $Global:ClientID and $Global:ClientSecret (or, for a
+    certificate credential, $Global:CertificateThumbprint) so
     Connect-YardstickGraph keeps working unchanged.
 
     .PARAMETER Preferences
@@ -564,20 +637,29 @@ function Initialize-YardstickIntuneCredential {
         $credential.TenantID = $legacyTenant
     }
 
+    $isCertificate = Test-YardstickCertificateCredential $credential
     $missing = @()
     if ([string]::IsNullOrWhiteSpace($credential.TenantID)) { $missing += 'TenantID' }
     if ([string]::IsNullOrWhiteSpace($credential.ClientID)) { $missing += 'ClientID' }
-    if ([string]::IsNullOrWhiteSpace($credential.ClientSecret)) { $missing += 'ClientSecret' }
+    if (-not $isCertificate -and [string]::IsNullOrWhiteSpace($credential.ClientSecret)) { $missing += 'ClientSecret' }
     if ($missing.Count -gt 0) {
         throw "Stored credential '$target' is incomplete (missing: $($missing -join ', ')). Run .\Set-YardstickCredential.ps1 to re-enter it."
     }
 
+    $source = 'Windows Credential Manager'
+    if ($isCertificate) {
+        # Fail here, before any packaging work, rather than at the first Graph call.
+        $certificate = Find-YardstickCertificate -Thumbprint $credential.CertificateThumbprint
+        $source += ", signing in with certificate $(Get-YardstickCertificateLocation -Certificate $certificate)"
+    }
+
     $Global:TenantID = $credential.TenantID
     $Global:ClientID = $credential.ClientID
-    $Global:ClientSecret = $credential.ClientSecret
+    $Global:ClientSecret = if ($isCertificate) { $null } else { $credential.ClientSecret }
+    $Global:CertificateThumbprint = if ($isCertificate) { $credential.CertificateThumbprint } else { $null }
     $Global:YardstickCredential = $credential
 
-    Write-CredentialLog "Loaded Intune credentials for client $($credential.ClientID) from Windows Credential Manager."
+    Write-CredentialLog "Loaded Intune credentials for client $($credential.ClientID) from $source."
     return $credential
 }
 
@@ -588,7 +670,10 @@ function Update-YardstickSecretExpiration {
     Refreshes the stored client secret expiration date from Microsoft Graph.
 
     .DESCRIPTION
-    Does nothing when an expiration date is already stored. Otherwise reads the
+    For a certificate credential, records the certificate's NotAfter date; no Graph
+    call is needed.
+
+    For a client secret, does nothing when an expiration date is already stored. Otherwise reads the
     app registration's passwordCredentials and matches the one whose hint (first
     three characters) equals the stored secret's. Requires the app registration
     to hold Application.Read.All; if the call is denied the expiration stays
@@ -607,6 +692,23 @@ function Update-YardstickSecretExpiration {
     )
 
     if (Test-YardstickFederatedCredential $Credential) { return $Credential }
+    if (Test-YardstickCertificateCredential $Credential) {
+        try {
+            $expiresOn = (Find-YardstickCertificate -Thumbprint $Credential.CertificateThumbprint -AllowExpired).NotAfter
+            if ($Credential.SecretExpiresOn -ne $expiresOn) {
+                Set-YardstickIntuneCredential -Target $Credential.Target `
+                    -TenantID $Credential.TenantID `
+                    -ClientID $Credential.ClientID `
+                    -CertificateThumbprint $Credential.CertificateThumbprint `
+                    -SecretExpiresOn $expiresOn `
+                    -LastNotifiedOn $Credential.LastNotifiedOn
+                $Credential.SecretExpiresOn = $expiresOn
+            }
+        } catch {
+            Write-CredentialLog "Could not read the expiry date of certificate $($Credential.CertificateThumbprint): $($_.Exception.Message)" -Warning
+        }
+        return $Credential
+    }
     if ($Credential.SecretExpiresOn) {
         return $Credential
     }
@@ -644,6 +746,7 @@ function Update-YardstickSecretExpiration {
                 -TenantID $Credential.TenantID `
                 -ClientID $Credential.ClientID `
                 -ClientSecret $Credential.ClientSecret `
+                -CertificateThumbprint $Credential.CertificateThumbprint `
                 -SecretExpiresOn $expiresOn `
                 -LastNotifiedOn $Credential.LastNotifiedOn
             $Credential.SecretExpiresOn = $expiresOn
@@ -659,7 +762,8 @@ function Update-YardstickSecretExpiration {
 function Test-YardstickSecretExpiration {
     <#
     .SYNOPSIS
-    Warns (and optionally emails) when the Intune client secret expires soon.
+    Warns (and optionally emails) when the Intune client secret or certificate
+    expires soon.
 
     .PARAMETER Credential
     Credential object from Get-YardstickIntuneCredential.
@@ -698,8 +802,15 @@ function Test-YardstickSecretExpiration {
     }
 
     if (Test-YardstickFederatedCredential $Credential) { return $result }
+    $kind = Get-YardstickCredentialKind $Credential
+    $rotate = if ($kind -eq 'certificate') {
+        'Create a new certificate, upload it to the app registration and run .\Set-YardstickCredential.ps1 -CertificateThumbprint <new thumbprint>.'
+    } else {
+        'Rotate it and run .\Set-YardstickCredential.ps1.'
+    }
     if (-not $Credential.SecretExpiresOn) {
-        Write-CredentialLog "The expiration date of the Intune client secret is unknown. Grant Application.Read.All to the app registration or record the date with .\Set-YardstickCredential.ps1." -Warning
+        $remedy = if ($kind -eq 'certificate') { 'Check that the certificate is in the certificate store and run .\Set-YardstickCredential.ps1 -RefreshExpiration.' } else { 'Grant Application.Read.All to the app registration or record the date with .\Set-YardstickCredential.ps1.' }
+        Write-CredentialLog "The expiration date of the Intune $kind is unknown. $remedy" -Warning
         return $result
     }
 
@@ -711,14 +822,14 @@ function Test-YardstickSecretExpiration {
     $result.IsExpiring = $result.IsExpired -or ($daysRemaining -le $warningDays)
 
     if (-not $result.IsExpiring) {
-        Write-CredentialLog "Intune client secret is valid for $daysRemaining more day(s) (expires $($Credential.SecretExpiresOn.ToString('yyyy-MM-dd')))."
+        Write-CredentialLog "Intune $kind is valid for $daysRemaining more day(s) (expires $($Credential.SecretExpiresOn.ToString('yyyy-MM-dd')))."
         return $result
     }
 
     $message = if ($result.IsExpired) {
-        "The Intune client secret for client $($Credential.ClientID) EXPIRED on $($Credential.SecretExpiresOn.ToString('yyyy-MM-dd')). Yardstick cannot authenticate until it is rotated."
+        "The Intune $kind for client $($Credential.ClientID) EXPIRED on $($Credential.SecretExpiresOn.ToString('yyyy-MM-dd')). Yardstick cannot authenticate until it is rotated."
     } else {
-        "The Intune client secret for client $($Credential.ClientID) expires in $daysRemaining day(s) on $($Credential.SecretExpiresOn.ToString('yyyy-MM-dd')). Rotate it and run .\Set-YardstickCredential.ps1."
+        "The Intune $kind for client $($Credential.ClientID) expires in $daysRemaining day(s) on $($Credential.SecretExpiresOn.ToString('yyyy-MM-dd')). $rotate"
     }
     Write-CredentialLog $message -Warning
 
@@ -741,6 +852,7 @@ function Test-YardstickSecretExpiration {
                 -TenantID $Credential.TenantID `
                 -ClientID $Credential.ClientID `
                 -ClientSecret $Credential.ClientSecret `
+                -CertificateThumbprint $Credential.CertificateThumbprint `
                 -SecretExpiresOn $Credential.SecretExpiresOn `
                 -LastNotifiedOn $now
             $Credential.LastNotifiedOn = $now
@@ -769,7 +881,8 @@ function Get-YardstickAdminEmailRecipient {
 function Send-YardstickCredentialExpiryEmail {
     <#
     .SYNOPSIS
-    Emails the Yardstick administrator that the Intune client secret is expiring.
+    Emails the Yardstick administrator that the Intune client secret or
+    certificate is expiring.
 
     .DESCRIPTION
     Delivers through the same transport as Send-YardstickEmailReport (Outlook COM,
@@ -811,7 +924,21 @@ function Send-YardstickCredentialExpiryEmail {
     }
 
     $expiresOn = $Credential.SecretExpiresOn.ToString('yyyy-MM-dd')
-    $headline = if ($IsExpired) { "Intune client secret has EXPIRED" } else { "Intune client secret expires in $DaysRemaining day(s)" }
+    $kind = Get-YardstickCredentialKind $Credential
+    $headline = if ($IsExpired) { "Intune $kind has EXPIRED" } else { "Intune $kind expires in $DaysRemaining day(s)" }
+    $instructions = if ($kind -eq 'certificate') {
+        @"
+            <p>Create a new certificate on the Yardstick host, upload its public key (.cer) to the app
+               registration in Entra ID, then store its thumbprint by running:</p>
+            <pre style="background-color:#ffffff; padding:10px; border:1px solid #dee2e6;">.\Set-YardstickCredential.ps1 -CertificateThumbprint &lt;new thumbprint&gt;</pre>
+"@
+    } else {
+        @"
+            <p>Create a new client secret on the app registration in Entra ID, then store it on the
+               Yardstick host by running:</p>
+            <pre style="background-color:#ffffff; padding:10px; border:1px solid #dee2e6;">.\Set-YardstickCredential.ps1</pre>
+"@
+    }
     $accent = if ($IsExpired) { '#dc3545' } else { '#e0a800' }
 
     $body = @"
@@ -828,14 +955,12 @@ function Send-YardstickCredentialExpiryEmail {
             <table cellpadding="6" cellspacing="0" style="border-collapse:collapse;">
                 <tr><td><strong>Tenant ID</strong></td><td>$($Credential.TenantID)</td></tr>
                 <tr><td><strong>Client ID</strong></td><td>$($Credential.ClientID)</td></tr>
-                <tr><td><strong>Secret expires</strong></td><td>$expiresOn</td></tr>
+                <tr><td><strong>$(if ($kind -eq 'certificate') { 'Certificate expires' } else { 'Secret expires' })</strong></td><td>$expiresOn</td></tr>
                 <tr><td><strong>Days remaining</strong></td><td>$DaysRemaining</td></tr>
                 <tr><td><strong>Machine</strong></td><td>$env:COMPUTERNAME</td></tr>
                 <tr><td><strong>Credential target</strong></td><td>$($Credential.Target)</td></tr>
             </table>
-            <p>Create a new client secret on the app registration in Entra ID, then store it on the
-               Yardstick host by running:</p>
-            <pre style="background-color:#ffffff; padding:10px; border:1px solid #dee2e6;">.\Set-YardstickCredential.ps1</pre>
+$instructions
             <p style="color:#6c757d; font-size:0.9em;">Generated automatically by Yardstick.</p>
         </div>
     </div>

@@ -724,13 +724,15 @@ function Use-YardstickSetupAppCredential {
     param([Parameter(Mandatory)]$Credential)
 
     $Script:SetupSession = [pscustomobject]@{
-        Mode         = 'App'
-        TenantId     = $Credential.TenantID
-        Account      = $Credential.ClientID
-        AccessToken  = $null
-        ExpiresOn    = $null
-        ClientId     = $Credential.ClientID
-        ClientSecret = $Credential.ClientSecret
+        Mode                  = 'App'
+        TenantId              = $Credential.TenantID
+        Account               = $Credential.ClientID
+        AccessToken           = $null
+        ExpiresOn             = $null
+        ClientId              = $Credential.ClientID
+        ClientSecret          = $Credential.ClientSecret
+        # Absent on credential objects made before certificate support.
+        CertificateThumbprint = if ($Credential.PSObject.Properties['CertificateThumbprint']) { $Credential.CertificateThumbprint } else { $null }
     }
     $Script:SetupSession
 }
@@ -775,7 +777,8 @@ function Invoke-YardstickSetupGraphRequest {
     $bearer = $Script:SetupSession.AccessToken
     if ($Script:SetupSession.Mode -eq 'App') {
         # Connect-YardstickGraph caches the token and renews it near expiry.
-        $bearer = (Connect-YardstickGraph -TenantID $Script:SetupSession.TenantId -ClientID $Script:SetupSession.ClientId -ClientSecret $Script:SetupSession.ClientSecret -PassThru).AccessToken
+        $appCredential = if ($Script:SetupSession.CertificateThumbprint) { @{ CertificateThumbprint = $Script:SetupSession.CertificateThumbprint } } else { @{ ClientSecret = $Script:SetupSession.ClientSecret } }
+        $bearer = (Connect-YardstickGraph -TenantID $Script:SetupSession.TenantId -ClientID $Script:SetupSession.ClientId @appCredential -PassThru).AccessToken
     }
     $restArgs = @{
         Method      = $Method
@@ -999,17 +1002,20 @@ function Get-YardstickAppTokenRoles {
     <#
     .SYNOPSIS
     Gets an app-only token with the given credentials and returns the Graph
-    application permissions in it (its "roles" claim). Without -ClientSecret the
-    token comes from workload identity federation.
+    application permissions in it (its "roles" claim). Without -ClientSecret or
+    -CertificateThumbprint the token comes from workload identity federation.
     #>
     param(
         [Parameter(Mandatory)][string]$TenantId,
         [Parameter(Mandatory)][string]$ClientId,
-        [string]$ClientSecret
+        [string]$ClientSecret,
+        [string]$CertificateThumbprint
     )
 
     $connect = @{ TenantID = $TenantId; ClientID = $ClientId }
-    if ($ClientSecret) {
+    if ($CertificateThumbprint) {
+        $connect.CertificateThumbprint = $CertificateThumbprint
+    } elseif ($ClientSecret) {
         $connect.ClientSecret = $ClientSecret
     } elseif (-not (Get-YardstickFederatedIdentity)) {
         throw 'A client secret is required when workload identity federation is not configured.'
