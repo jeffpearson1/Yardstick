@@ -109,9 +109,12 @@ function Find-YardstickCertificate {
 
     $certificate = $null
     foreach ($location in $script:CertificateStoreLocations) {
-        $certificate = Get-YardstickStoreCertificate -Thumbprint $normalized -StoreLocation $location
-        if ($certificate) {
-            $certificate | Add-Member -NotePropertyName StoreLocation -NotePropertyValue $location -Force
+        $candidate = Get-YardstickStoreCertificate -Thumbprint $normalized -StoreLocation $location
+        if (-not $candidate) { continue }
+        $candidate | Add-Member -NotePropertyName StoreLocation -NotePropertyValue $location -Force
+        if (-not $certificate) { $certificate = $candidate }
+        if ($candidate.HasPrivateKey) {
+            $certificate = $candidate
             break
         }
     }
