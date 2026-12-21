@@ -260,6 +260,23 @@ postDownloadScript: |
   Copy-Item "$Scripts\config.xml" -Destination "."
 ```
 
+### `buildTools`
+
+Lists the tools the recipe needs on the machine that builds the package, such as 7-Zip to expand an installer. Yardstick gets each one before the recipe contacts the vendor. A machine without the tool gets Yardstick's pinned copy, downloaded from the publisher into `Tools` and checked against a SHA-256 pinned in Yardstick; nothing is installed. If the tool can't be had, the recipe fails at the **Build Tools** stage with a message that starts `Build machine:`, so it's clear the machine needs fixing, not the recipe.
+
+In the script, ask for the tool's path instead of searching for it yourself:
+
+```yaml
+buildTools: [7zip]
+postDownloadScript: |
+  $sevenZip = Get-YardstickBuildTool 7zip -ToolsPath $Tools
+  & $sevenZip x -tnsis $fileName "-o$BuildSpace\$id\$version\expanded" -y
+```
+
+`Get-YardstickBuildTool` returns, in order: Yardstick's own copy in `Tools\<tool>\<version>`, a copy directly in `Tools`, the usual install folder (`Program Files\7-Zip` for 7-Zip), then one on `PATH`. The recipe test harness does the same, so a local or VM test behaves like a run. `Install-Yardstick.ps1 -Step Prerequisites` downloads the tools the recipes declare, and `Test-YardstickSetup.ps1` reports them.
+
+Known tools: `7zip` (7-Zip 26.06, x64).
+
 ### `postRunScript`
 
 Runs last for every recipe, including one that failed at an earlier stage, so it is the place to undo anything the earlier scripts set up. It cannot tell from its own position whether the upload happened. An error here marks the recipe failed under the "Post-Run Script" stage and does not stop the run.

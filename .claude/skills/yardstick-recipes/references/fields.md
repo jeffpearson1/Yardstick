@@ -40,6 +40,13 @@ Available in all script blocks: `$BuildSpace`, `$Temp`, `$Scripts`, `$Published`
 `$Backup`, `$Recipes`, `$Icons`, `$Tools`, `$Secrets`. Plus, for manual-download
 recipes, `$dropboxPath` and `$dropboxFiles`.
 
+A recipe that needs a tool on the build machine (7-Zip to expand an NSIS or other
+installer) declares it with `buildTools: [7zip]` and gets the path from
+`Get-YardstickBuildTool 7zip -ToolsPath $Tools`. Never search Program Files or
+`PATH` for it yourself, and never throw "install X" from the recipe: Yardstick
+downloads a pinned copy when the machine has none, and a missing tool fails as
+`Build machine: ...` instead of blaming the recipe.
+
 `postRunScript` runs in the main loop's `finally`, inside its own try/catch —
 errors there do not fail the recipe. Because it is in a `finally` it also runs
 when the recipe was skipped or failed earlier, so write it to tolerate a recipe
@@ -154,3 +161,4 @@ site-licensed variant overriding `id`, `displayName`, and `preDownloadScript`.
 6. Assigning a reserved runner variable inside a pre/download/post script.
 7. Hard-coded versioned download URL that will 404 next release.
 8. `detectionType: file` pointed at a file the installer only sometimes writes.
+9. Searching for a build tool (7-Zip) by hand instead of `buildTools` + `Get-YardstickBuildTool`.

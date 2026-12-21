@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "ghostscript",
+  "recipePath": "Recipes/ghostscript.yaml",
+  "recipeSha256": "420ad8dbca3053f1fe838a9c9a329fbb395cf50c819708c93962e9f2baf48c51",
+  "validated": true,
+  "verdict": "ValidatedWithWarnings",
+  "reason": "",
+  "testedAt": "2026-12-15T22:38:20Z",
+  "studioVersion": "0.16.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "gs10081w64.exe",
+    "version": "10.8.1",
+    "sha256": "E661BFBBBBBD3935A5B6F26DD5E5856E3B1434288178A1132BE1CDD5FC28ADB8",
+    "signer": "CN=\"Artifex Software, Inc.\", O=\"Artifex Software, Inc.\", S=California, C=US"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "gs10081w64.exe v10.8.1 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (script: exit=1 stdout='Not Detected')"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\install.ps1'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=0 stdout='Detected'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\uninstall.ps1'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "script: exit=1 stdout='Not Detected'"
+    },
+    {
+      "name": "Residue",
+      "status": "Warn",
+      "detail": "3 ARP entries and 0 directories remain"
+    }
+  ]
+}

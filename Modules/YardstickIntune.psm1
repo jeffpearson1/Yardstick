@@ -648,8 +648,12 @@ function Resolve-YardstickIntuneWinAppUtil {
         # Timeouts explicitly: module session state does not inherit the runner's
         # global PSDefaultParameterValues. -TimeoutSec bounds the wait for response
         # headers and -OperationTimeoutSeconds the gap between body reads, so neither
-        # can truncate a slow download that is still moving.
-        Invoke-WebRequest -Uri $downloadUri -OutFile $downloadPath -UseBasicParsing -TimeoutSec 120 -OperationTimeoutSeconds 120 -ErrorAction Stop
+        # can truncate a slow download that is still moving. -OperationTimeoutSeconds
+        # only exists from PowerShell 7.4, and Yardstick still supports 7.0, where
+        # passing it would fail before any request is made.
+        $timeouts = @{ TimeoutSec = 120 }
+        if ($PSVersionTable.PSVersion -ge [version]'7.4') { $timeouts['OperationTimeoutSeconds'] = 120 }
+        Invoke-WebRequest -Uri $downloadUri -OutFile $downloadPath -UseBasicParsing @timeouts -ErrorAction Stop
         $actualHash = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash
         if ($actualHash -ne $expectedHash) { throw "Downloaded IntuneWinAppUtil.exe failed SHA-256 validation." }
         Move-Item -LiteralPath $downloadPath -Destination $toolPath -Force
