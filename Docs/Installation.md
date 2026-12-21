@@ -277,6 +277,13 @@ If an older `preferences.yaml` still contains `TenantID`, `ClientId` and
 `ClientSecret`, the next Yardstick run moves them into Credential Manager and reminds
 you to delete them from the file.
 
+### Signing in with a certificate
+
+Instead of a client secret, Yardstick can sign in with a certificate whose public
+key is uploaded to the app registration. Only the certificate's thumbprint is
+stored in Credential Manager; the private key stays in the Windows certificate
+store and can be non-exportable. See [Certificate credentials](CertificateAuth.md).
+
 ### Pipelines without a client secret
 
 In GitHub Actions, Azure DevOps or another CI/CD platform, Yardstick can sign in with

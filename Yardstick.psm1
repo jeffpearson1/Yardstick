@@ -17,6 +17,7 @@ access token. YardstickLog has no dependencies and loads first.
 $script:ComponentModules = @(
     'YardstickLog'
     'YardstickFederation'
+    'YardstickCertificate'
     'YardstickGraph'
     'YardstickIntune'
     'YardstickSupport'

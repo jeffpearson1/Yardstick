@@ -1,6 +1,7 @@
 Set-StrictMode -Version 3.0
 
 Import-Module (Join-Path $PSScriptRoot 'YardstickFederation.psm1')
+Import-Module (Join-Path $PSScriptRoot 'YardstickCertificate.psm1')
 Import-Module (Join-Path $PSScriptRoot 'YardstickLog.psm1')
 
 $script:AccessToken = $null
@@ -89,9 +90,16 @@ function Connect-YardstickGraph {
     Uses the OAuth 2.0 client-credentials flow directly. Credentials default to
     the values populated by Initialize-YardstickIntuneCredential.
 
-    When the workload identity federation variables are set and no -ClientSecret
-    is passed, a fresh ID token is sent as the client assertion instead of a
-    client secret. See Docs/FederatedIdentity.md.
+    When the workload identity federation variables are set and neither
+    -ClientSecret nor -CertificateThumbprint is passed, a fresh ID token is sent as
+    the client assertion instead of a client secret. See Docs/FederatedIdentity.md.
+
+    With a certificate thumbprint, a client assertion signed by that certificate
+    is sent instead of a client secret. See Docs/CertificateAuth.md.
+
+    .PARAMETER CertificateThumbprint
+    Signs in with this certificate instead of a client secret. Defaults to
+    $Global:CertificateThumbprint. Passing -ClientSecret alone ignores that global.
 
     .PARAMETER PassThru
     Returns the cached token object. Omit it so the bearer token never lands on
@@ -102,25 +110,32 @@ function Connect-YardstickGraph {
         [string]$TenantID,
         [string]$ClientID,
         [string]$ClientSecret,
+        [string]$CertificateThumbprint,
         [switch]$Force,
         [switch]$PassThru
     )
 
+    $explicitCredential = $PSBoundParameters.ContainsKey('ClientSecret') -or $PSBoundParameters.ContainsKey('CertificateThumbprint')
     if (-not $PSBoundParameters.ContainsKey('TenantID')) { $TenantID = Get-YardstickGlobalValue -Name TenantID }
     if (-not $PSBoundParameters.ContainsKey('ClientID')) { $ClientID = Get-YardstickGlobalValue -Name ClientID }
-    if (-not $PSBoundParameters.ContainsKey('ClientSecret')) { $ClientSecret = Get-YardstickGlobalValue -Name ClientSecret }
+    if (-not $explicitCredential) {
+        $ClientSecret = Get-YardstickGlobalValue -Name ClientSecret
+        $CertificateThumbprint = Get-YardstickGlobalValue -Name CertificateThumbprint
+    }
 
-    $federatedIdentity = if (-not $PSBoundParameters.ContainsKey('ClientSecret')) { Get-YardstickFederatedIdentity }
+    $federatedIdentity = if (-not $explicitCredential) { Get-YardstickFederatedIdentity }
+    $useCertificate = -not $federatedIdentity -and -not [string]::IsNullOrWhiteSpace($CertificateThumbprint)
     if ($federatedIdentity) {
         if (-not $PSBoundParameters.ContainsKey('TenantID')) { $TenantID = $federatedIdentity.TenantID }
         if (-not $PSBoundParameters.ContainsKey('ClientID')) { $ClientID = $federatedIdentity.ClientID }
     } elseif ([string]::IsNullOrWhiteSpace($TenantID) -or
         [string]::IsNullOrWhiteSpace($ClientID) -or
-        [string]::IsNullOrWhiteSpace($ClientSecret)) {
-        throw 'Required Graph credentials are not set: TenantID, ClientID, and ClientSecret are required.'
+        (-not $useCertificate -and [string]::IsNullOrWhiteSpace($ClientSecret))) {
+        throw 'Required Graph credentials are not set: TenantID, ClientID, and ClientSecret (or CertificateThumbprint) are required.'
     }
 
-    $context = '{0}|{1}|{2}' -f $TenantID, $ClientID, $(if ($federatedIdentity) { 'federated' } else { 'secret' })
+    $mode = if ($federatedIdentity) { 'federated' } elseif ($useCertificate) { "certificate:$CertificateThumbprint" } else { 'secret' }
+    $context = '{0}|{1}|{2}' -f $TenantID, $ClientID, $mode
     $expiresOn = Get-YardstickGraphTokenExpiry
     $authenticationHeader = Get-YardstickGlobalValue -Name AuthenticationHeader
     if (-not $Force -and $authenticationHeader -and $authenticationHeader.Authorization -and
@@ -136,6 +151,8 @@ function Connect-YardstickGraph {
     # here. Without this, an unresponsive identity endpoint hangs the run forever.
     $tokenResponse = if ($federatedIdentity) {
         Invoke-YardstickFederatedTokenRequest -TokenUri $tokenUri -ClientID $ClientID -Identity $federatedIdentity
+    } elseif ($useCertificate) {
+        Invoke-YardstickCertificateTokenRequest -TokenUri $tokenUri -ClientID $ClientID -CertificateThumbprint $CertificateThumbprint
     } else { Invoke-RestMethod -Uri $tokenUri -Method Post -ContentType 'application/x-www-form-urlencoded' -TimeoutSec 60 -Body @{
         client_id     = $ClientID
         client_secret = $ClientSecret
@@ -181,7 +198,7 @@ function Disconnect-YardstickGraph {
     param()
 
     $script:AccessToken = $null
-    foreach ($name in 'Token', 'AuthenticationHeader', 'TenantID', 'ClientID', 'ClientSecret', 'YardstickCredential') {
+    foreach ($name in 'Token', 'AuthenticationHeader', 'TenantID', 'ClientID', 'ClientSecret', 'CertificateThumbprint', 'YardstickCredential') {
         Remove-Variable -Name $name -Scope Global -Force -ErrorAction SilentlyContinue
     }
 }

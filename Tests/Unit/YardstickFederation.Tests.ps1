@@ -727,9 +727,10 @@ Describe 'Every sign-in goes through Connect-YardstickGraph' {
     }
 
     # YardstickSetup signs an administrator in for Install-Yardstick only; runs never load it for Graph.
-    It 'Entra is only called from YardstickGraph, YardstickFederation and the installer' {
+    # YardstickCertificate is only reached through Connect-YardstickGraph, after its federation check.
+    It 'Entra is only called from YardstickGraph, YardstickFederation, YardstickCertificate and the installer' {
         $offenders = $script:SourceFiles |
-            Where-Object { $_.Name -notin 'YardstickGraph.psm1', 'YardstickFederation.psm1', 'YardstickSetup.psm1' } |
+            Where-Object { $_.Name -notin 'YardstickGraph.psm1', 'YardstickFederation.psm1', 'YardstickCertificate.psm1', 'YardstickSetup.psm1' } |
             Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match 'login\.microsoftonline\.com|client_secret|client_assertion' } |
             ForEach-Object Name
         $offenders | Should -BeNullOrEmpty -Because 'a new sign-in path would bypass workload identity federation'

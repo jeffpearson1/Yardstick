@@ -10,11 +10,22 @@
     populate or rotate them. The client secret is collected as a SecureString and is
     never echoed, logged, or written to disk in plaintext.
 
+    Instead of a client secret, Yardstick can sign in with a certificate whose
+    public key is uploaded to the app registration. Only the certificate's
+    thumbprint is stored; the certificate and its private key stay in the Windows
+    certificate store. See Docs/CertificateAuth.md.
+
     Run with no parameters to enter (or re-enter) the credentials interactively.
 
 .PARAMETER Show
-    Display the stored credential metadata (tenant, client, expiration). The secret
-    itself is masked.
+    Display the stored credential metadata (tenant, client, sign-in method,
+    expiration). The secret itself is masked.
+
+.PARAMETER CertificateThumbprint
+    Store a certificate credential with this thumbprint instead of a client secret.
+    The certificate, with its private key, must be in Cert:\CurrentUser\My or
+    Cert:\LocalMachine\My for the account that runs Yardstick. Prompts for the
+    tenant and client IDs.
 
 .PARAMETER Remove
     Delete the stored credential from Windows Credential Manager.
@@ -49,6 +60,10 @@
 .EXAMPLE
     .\Set-YardstickCredential.ps1
     Prompts for tenant, client and secret, and stores them securely.
+
+.EXAMPLE
+    .\Set-YardstickCredential.ps1 -CertificateThumbprint 1F2E3D4C5B6A79881F2E3D4C5B6A79881F2E3D4C
+    Prompts for tenant and client, and signs in with that certificate from now on.
 
 .EXAMPLE
     .\Set-YardstickCredential.ps1 -Show
@@ -97,6 +112,10 @@ param(
     [ValidateNotNullOrEmpty()]
     [string]$Secret,
 
+    [Parameter(ParameterSetName = 'Set')]
+    [ValidateNotNullOrEmpty()]
+    [string]$CertificateThumbprint,
+
     [string]$Target
 )
 
@@ -110,6 +129,9 @@ Import-Module "$PSScriptRoot\Yardstick.psd1" -Force
 
 if (@($Smtp, $GitHub, [bool]$Secret | Where-Object { $_ }).Count -gt 1) {
     throw "-Smtp, -GitHub and -Secret cannot be used together."
+}
+if ($CertificateThumbprint -and ($Smtp -or $GitHub -or $Secret)) {
+    throw "-CertificateThumbprint is only for the Intune credential; it cannot be combined with -Smtp, -GitHub or -Secret."
 }
 
 if ($Secret) {
@@ -229,14 +251,37 @@ switch ($PSCmdlet.ParameterSetName) {
             Write-Host "No Yardstick credentials are stored under target '$Target'." -ForegroundColor Yellow
             exit 1
         }
-        [PSCustomObject]@{
-            Target          = $credential.Target
-            TenantID        = $credential.TenantID
-            ClientID        = $credential.ClientID
-            ClientSecret    = '********'
-            SecretExpiresOn = if ($credential.SecretExpiresOn) { $credential.SecretExpiresOn.ToString('yyyy-MM-dd') } else { '(unknown)' }
-            DaysRemaining   = if ($credential.SecretExpiresOn) { ($credential.SecretExpiresOn.Date - (Get-Date).Date).Days } else { $null }
-        } | Format-List
+        $expiresOn = if ($credential.SecretExpiresOn) { $credential.SecretExpiresOn.ToString('yyyy-MM-dd') } else { '(unknown)' }
+        $daysRemaining = if ($credential.SecretExpiresOn) { ($credential.SecretExpiresOn.Date - (Get-Date).Date).Days } else { $null }
+        if (Test-YardstickCertificateCredential $credential) {
+            $certificate = $null
+            $problem = $null
+            try {
+                $certificate = Find-YardstickCertificate -Thumbprint $credential.CertificateThumbprint -AllowExpired
+            } catch {
+                $problem = $_.Exception.Message
+            }
+            [PSCustomObject]@{
+                Target                = $credential.Target
+                TenantID              = $credential.TenantID
+                ClientID              = $credential.ClientID
+                AuthType              = 'Certificate'
+                CertificateThumbprint = $credential.CertificateThumbprint
+                Certificate           = if ($certificate) { Get-YardstickCertificateLocation -Certificate $certificate } else { "(not usable: $problem)" }
+                CertificateExpiresOn  = $expiresOn
+                DaysRemaining         = $daysRemaining
+            } | Format-List
+        } else {
+            [PSCustomObject]@{
+                Target          = $credential.Target
+                TenantID        = $credential.TenantID
+                ClientID        = $credential.ClientID
+                AuthType        = 'Secret'
+                ClientSecret    = '********'
+                SecretExpiresOn = $expiresOn
+                DaysRemaining   = $daysRemaining
+            } | Format-List
+        }
     }
 
     'Remove' {
@@ -251,14 +296,16 @@ switch ($PSCmdlet.ParameterSetName) {
     }
 
     default {
-        $credential = Register-YardstickIntuneCredential -Target $Target
+        $credential = Register-YardstickIntuneCredential -Target $Target -CertificateThumbprint $CertificateThumbprint
         Write-Host "Credentials stored. Validating against Microsoft Graph..." -ForegroundColor Cyan
         try {
-                $Global:TenantID = $credential.TenantID
+            $Global:TenantID = $credential.TenantID
             $Global:ClientID = $credential.ClientID
             $Global:ClientSecret = $credential.ClientSecret
+            $Global:CertificateThumbprint = $credential.CertificateThumbprint
             # Explicit, so a configured workload identity federation is not validated instead.
-            Connect-YardstickGraph -TenantID $credential.TenantID -ClientID $credential.ClientID -ClientSecret $credential.ClientSecret -Force
+            $signIn = if (Test-YardstickCertificateCredential $credential) { @{ CertificateThumbprint = $credential.CertificateThumbprint } } else { @{ ClientSecret = $credential.ClientSecret } }
+            Connect-YardstickGraph -TenantID $credential.TenantID -ClientID $credential.ClientID @signIn -Force
             Write-Host "Authentication succeeded." -ForegroundColor Green
             $credential = Update-YardstickSecretExpiration -Credential $credential
             Test-YardstickSecretExpiration -Credential $credential -Preferences $Prefs -NoEmail | Out-Null

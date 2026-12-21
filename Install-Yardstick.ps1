@@ -451,7 +451,7 @@ function Test-StoredIntuneCredential {
     #>
     param([Parameter(Mandatory)]$Credential)
     try {
-        $roles = @(Get-YardstickAppTokenRoles -TenantId $Credential.TenantID -ClientId $Credential.ClientID -ClientSecret $Credential.ClientSecret)
+        $roles = @(Get-YardstickAppTokenRoles -TenantId $Credential.TenantID -ClientId $Credential.ClientID -ClientSecret $Credential.ClientSecret -CertificateThumbprint $Credential.CertificateThumbprint)
     } catch {
         return "it could not sign in: $($_.Exception.Message)"
     }
