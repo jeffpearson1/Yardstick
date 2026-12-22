@@ -2980,8 +2980,10 @@ function Get-SameAppAllVersions {
 
     .PARAMETER MinGenerations
     How many "(N-k)" names to read even when an earlier one is missing. Past this,
-    reading stops after two missing generations in a row, up to (N-10), so
-    leftovers kept from an older retention setting are still found.
+    reading stops after two missing generations in a row, however far the
+    numbering goes (up to a safety limit of (N-100)). Leftovers kept from an older
+    retention setting, by -NoDelete or for a dependent app are numbered on from
+    the kept versions and can pass (N-10); they must still be found.
 
     .PARAMETER StopWhenVersion
     When the app holding the bare name already has this version, return just the
@@ -3039,7 +3041,7 @@ function Get-SameAppAllVersions {
             # a single gap (a pruned version kept behind a dependent) does not hide
             # the versions numbered after it.
             $misses = 0
-            for ($k = 1; $k -le 10; $k++) {
+            for ($k = 1; $k -le 100; $k++) {
                 $generation = @(Get-YardstickWin32App -DisplayName "$DisplayName (N-$k)" -ErrorAction Stop)
                 & $addApps $generation
                 $misses = if ($generation.Count -eq 0) { $misses + 1 } else { 0 }

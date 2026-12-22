@@ -785,6 +785,28 @@ function Invoke-YardstickAppMaintenance {
         }
     }
 
+    #    An older version past retention that survived (a dependent app still
+    #    targets it, the delete was refused, -NoDelete, or it ties another at the
+    #    same version) still wears the label it had before step 5 renumbered the
+    #    kept ones, so it can share a name with one of them. Number the survivors
+    #    on from the kept ones. Only step 6 knows which versions dependents
+    #    protect, so this cannot happen in step 5. $Sorted already leaves out
+    #    same-version leftovers: they are not older, so they get no (N-x).
+    $survivors = @($Sorted | Select-Object -Skip $ToKeep.Count | Where-Object { $Pruned -notcontains $_.id })
+    for ($i = 0; $i -lt $survivors.Count; $i++) {
+        $targetName = "$($Script:DisplayName) (N-$($ToKeep.Count + $i + 1))"
+        if ($survivors[$i].DisplayName -ne $targetName) {
+            try {
+                Set-YardstickWin32App -Id $survivors[$i].Id -DisplayName $targetName | Out-Null
+                Write-Log "Renamed $($survivors[$i].DisplayName) to $targetName."
+                $renamedCount++
+            } catch {
+                Write-Log "Could not rename $($survivors[$i].DisplayName) to ${targetName}: $_" -Level Error
+                $stepErrors.Add('rename') | Out-Null
+            }
+        }
+    }
+
     # 9. Supersedence. The newest version becomes the single superseding parent
     #    for every surviving older version plus the Ω DETECT - anchor. The anchor
     #    is forced to "Update" because a "Replace" against its deliberately wide
