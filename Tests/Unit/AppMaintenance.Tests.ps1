@@ -150,6 +150,27 @@ Describe 'Invoke-YardstickAppMaintenance after an upload' {
         Should -Invoke Set-YardstickSupersedence -Times 1 -Exactly
     }
 
+    It 'numbers a version kept for its dependents after the kept ones' {
+        # Visual Studio Code on 2026-12-22: 1.150.0 survived pruning but kept its (N-1).
+        $ProtectedDependencyAppIds.Add('d28e7fe0') | Out-Null
+        $result = Invoke-YardstickAppMaintenance -NewAppId '5366c25d' -NewApp $script:newApp -ExistingApps $script:family
+        Should -Invoke Remove-YardstickApp -Times 0 -Exactly
+        Should -Invoke Set-YardstickWin32App -Times 1 -Exactly -ParameterFilter { $Id -eq '9d828d0f' -and $DisplayName -eq 'calibre (N-1)' }
+        Should -Invoke Set-YardstickWin32App -Times 1 -Exactly -ParameterFilter { $Id -eq 'd28e7fe0' -and $DisplayName -eq 'calibre (N-2)' }
+        $result.RenamedCount | Should -Be 2
+    }
+
+    It 'numbers versions left by -NoDelete after the kept ones' {
+        $NoDelete = $true
+        $null = Invoke-YardstickAppMaintenance -NewAppId '5366c25d' -NewApp $script:newApp -ExistingApps $script:family
+        Should -Invoke Set-YardstickWin32App -Times 1 -Exactly -ParameterFilter { $Id -eq 'd28e7fe0' -and $DisplayName -eq 'calibre (N-2)' }
+    }
+
+    It 'does not renumber a pruned version' {
+        $null = Invoke-YardstickAppMaintenance -NewAppId '5366c25d' -NewApp $script:newApp -ExistingApps $script:family
+        Should -Invoke Set-YardstickWin32App -Times 0 -Exactly -ParameterFilter { $Id -eq 'd28e7fe0' }
+    }
+
     It 'does not delete either of two older apps at the same version' {
         $Script:UseDetectAnchor = $false
         $family = @(
