@@ -12,7 +12,16 @@ preDownloadScript: |
   $registryDetectionKey = "HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\DJV $Version"
   $registryDetectionValue = $Version
 installScript: <filename> /S
-uninstallScript: '"%ProgramFiles%\DJV <version>\Uninstall.exe" /S'
+powerShellUninstallScript: |
+  $dir = Join-Path $env:ProgramW6432 'DJV <version>'
+  $uninstaller = Join-Path $dir 'Uninstall.exe'
+  if (Test-Path $uninstaller) {
+    # _?= keeps the NSIS uninstaller in-process so Start-Process -Wait really waits
+    $p = Start-Process -FilePath $uninstaller -ArgumentList '/S', "_?=$dir" -Wait -PassThru
+    if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  exit 0
 iconFile: djv.png
 id: djv
 displayName: DJV

@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "djv",
+  "recipePath": "Recipes/djv.yaml",
+  "recipeSha256": "1422c224c6afa8c3e0e738d2cca7637cc444a20b6a5b703baa792d7ad5be8eb3",
+  "validated": true,
+  "verdict": "Validated",
+  "reason": "",
+  "testedAt": "2026-12-22T22:34:32Z",
+  "studioVersion": "0.16.0",
+  "installExperience": "system",
+  "installer": {
+    "fileName": "djv-3.8.0-windows-amd64.exe",
+    "version": "3.8.0",
+    "sha256": "19B568A5C171FDC111023ECFA2183483AD5AD61D4AE7EF8621A352261D989898",
+    "signer": "CN=Grizzly Peak 3D LLC, O=Grizzly Peak 3D LLC, L=Sausalito, S=California, C=US"
+  },
+  "phases": [
+    {
+      "name": "Schema",
+      "status": "Pass",
+      "detail": ""
+    },
+    {
+      "name": "Download",
+      "status": "Pass",
+      "detail": "djv-3.8.0-windows-amd64.exe v3.8.0 signature=Valid"
+    },
+    {
+      "name": "PreDetect",
+      "status": "Pass",
+      "detail": "Not detected (registry/version: 'HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DJV 3.8.0\\DisplayVersion' = '' greaterThanOrEqual '3.8.0')"
+    },
+    {
+      "name": "Install",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='djv-3.8.0-windows-amd64.exe /S'"
+    },
+    {
+      "name": "PostInstallDetect",
+      "status": "Pass",
+      "detail": "registry/version: 'HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DJV 3.8.0\\DisplayVersion' = '3.8.0' greaterThanOrEqual '3.8.0'"
+    },
+    {
+      "name": "Uninstall",
+      "status": "Pass",
+      "detail": "exit=0 timedOut=False host=x86 cmd='powershell.exe -noprofile -executionpolicy bypass -file .\\uninstall.ps1'"
+    },
+    {
+      "name": "PostUninstallDetect",
+      "status": "Pass",
+      "detail": "registry/version: 'HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DJV 3.8.0\\DisplayVersion' = '' greaterThanOrEqual '3.8.0'"
+    },
+    {
+      "name": "Residue",
+      "status": "Pass",
+      "detail": "0 ARP entries and 0 directories remain"
+    }
+  ]
+}
