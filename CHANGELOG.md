@@ -74,10 +74,11 @@ All notable changes to Yardstick are recorded here. Versions follow
 - **An older version kept for its dependents no longer shares a name with
   another one.** After an upload, the kept older versions are renamed (N-1),
   (N-2) and so on, and the rest are deleted. A version due for deletion that
-  survived (a dependent app still targets it, the delete failed, or the run used
-  `-NoDelete`) kept the label it had before, so on 2026-12-22 Visual Studio Code
-  and Zotero each ended up with two (N-1) apps. Survivors are now numbered on
-  from the kept versions.
+  survived (a dependent app still targets it, the delete failed, the run used
+  `-NoDelete`, or it tied another older app at the same version) kept the label
+  it had before, so on 2026-12-22 Visual Studio Code and Zotero each ended up
+  with two (N-1) apps. Survivors are now numbered on from the kept versions, and
+  the version lookup reads past (N-10) for as long as numbered versions exist.
 
 - **A recipe with `urlRedirects: true` no longer contacts the vendor before it is
   due.** The redirects were followed while the recipe's settings were read, before

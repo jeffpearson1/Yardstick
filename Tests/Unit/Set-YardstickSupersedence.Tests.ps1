@@ -838,6 +838,15 @@ Describe "Get-SameAppAllVersions" {
         Should -Invoke -ModuleName YardstickSupport Get-YardstickWin32App -Times 0 -Exactly -ParameterFilter { $DisplayName -ceq 'App (N-6)' }
     }
 
+    It "keeps reading past (N-10) while versions exist" {
+        foreach ($k in 2..12) {
+            $script:tenant += [PSCustomObject]@{ id = "g$k"; DisplayName = "App (N-$k)"; displayVersion = "1.$(20 - $k)"; createdDateTime = (Get-Date) }
+        }
+        (Get-SameAppAllVersions 'App').id | Should -Contain 'g12'
+        Should -Invoke -ModuleName YardstickSupport Get-YardstickWin32App -Times 1 -Exactly -ParameterFilter { $DisplayName -ceq 'App (N-14)' }
+        Should -Invoke -ModuleName YardstickSupport Get-YardstickWin32App -Times 0 -Exactly -ParameterFilter { $DisplayName -ceq 'App (N-15)' }
+    }
+
     It "finds a version behind one missing generation past the floor" {
         $script:tenant += [PSCustomObject]@{ id = '8'; DisplayName = 'App (N-3)'; displayVersion = '1.8'; createdDateTime = (Get-Date) }
         (Get-SameAppAllVersions 'App').id | Should -Contain '8'

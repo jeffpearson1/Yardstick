@@ -166,6 +166,21 @@ Describe 'Invoke-YardstickAppMaintenance after an upload' {
         Should -Invoke Set-YardstickWin32App -Times 1 -Exactly -ParameterFilter { $Id -eq 'd28e7fe0' -and $DisplayName -eq 'calibre (N-2)' }
     }
 
+    It 'numbers past older apps tied at one version without reusing their names' {
+        $Script:UseDetectAnchor = $false
+        $NoDelete = $true
+        $family = @(
+            (New-App '9d828d0f' 'calibre' '9.18.0'),
+            (New-App 'aaaa' 'calibre (N-1)' '9.17.0'),
+            (New-App 'bbbb' 'calibre (N-2)' '9.17.0'),
+            (New-App 'cccc' 'calibre (N-3)' '9.16.0')
+        )
+        foreach ($a in $family) { $script:byId[$a.id] = $a }
+        $null = Invoke-YardstickAppMaintenance -NewAppId '5366c25d' -NewApp $script:newApp -ExistingApps $family
+        Should -Invoke Set-YardstickWin32App -Times 1 -Exactly -ParameterFilter { $Id -eq 'cccc' -and $DisplayName -eq 'calibre (N-4)' }
+        Should -Invoke Set-YardstickWin32App -Times 0 -Exactly -ParameterFilter { $Id -ne '9d828d0f' -and $DisplayName -eq 'calibre (N-1)' }
+    }
+
     It 'does not renumber a pruned version' {
         $null = Invoke-YardstickAppMaintenance -NewAppId '5366c25d' -NewApp $script:newApp -ExistingApps $script:family
         Should -Invoke Set-YardstickWin32App -Times 0 -Exactly -ParameterFilter { $Id -eq 'd28e7fe0' }

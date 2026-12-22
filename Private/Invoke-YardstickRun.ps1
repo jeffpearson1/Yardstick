@@ -785,13 +785,14 @@ function Invoke-YardstickAppMaintenance {
         }
     }
 
-    #    A prunable version that survived (a dependent app still targets it, the
-    #    delete was refused, or -NoDelete) still wears the label it had before
-    #    step 5 renumbered the kept ones, so it now shares a name with one of them.
-    #    Number the survivors on from the kept ones. Only step 6 knows which
-    #    versions dependents protect, so this cannot happen in step 5. Same-version
-    #    leftovers are skipped: they are not older, so they get no (N-x).
-    $survivors = @($ToPrune | Where-Object { ($Pruned -notcontains $_.id) -and ($SameVersionIds -notcontains $_.id) })
+    #    An older version past retention that survived (a dependent app still
+    #    targets it, the delete was refused, -NoDelete, or it ties another at the
+    #    same version) still wears the label it had before step 5 renumbered the
+    #    kept ones, so it can share a name with one of them. Number the survivors
+    #    on from the kept ones. Only step 6 knows which versions dependents
+    #    protect, so this cannot happen in step 5. $Sorted already leaves out
+    #    same-version leftovers: they are not older, so they get no (N-x).
+    $survivors = @($Sorted | Select-Object -Skip $ToKeep.Count | Where-Object { $Pruned -notcontains $_.id })
     for ($i = 0; $i -lt $survivors.Count; $i++) {
         $targetName = "$($Script:DisplayName) (N-$($ToKeep.Count + $i + 1))"
         if ($survivors[$i].DisplayName -ne $targetName) {
