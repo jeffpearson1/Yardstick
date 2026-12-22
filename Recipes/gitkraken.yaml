@@ -1,11 +1,33 @@
-url: https://www.gitkraken.com/download
+url: https://api.gitkraken.dev/releases/production/windows/x64/active/GitKrakenSetup.exe
 urlRedirects: false
 preDownloadScript: |
-  $page = Invoke-WebRequest -Uri $url -UseBasicParsing
-  $match = [regex]::Match([string]$page.Content, 'Latest Release:\s*(?<version>[0-9]+(?:\.[0-9]+){2,3})')
-  if (-not $match.Success) { throw 'GitKraken did not publish a parseable latest version.' }
-  $version = $match.Groups['version'].Value
-  $url = "https://api.gitkraken.dev/releases/production/windows/x64/active/GitKrakenSetup.exe"
+  # GitKraken's official download endpoint redirects to a versioned release URL.
+  # Read the version from that redirect instead of the marketing page, which
+  # shortens it ("Latest Release: 12.8" for 12.8.0), and download from the
+  # versioned URL so the payload cannot change between the check and the download.
+  $handler = [System.Net.Http.HttpClientHandler]::new()
+  $handler.AllowAutoRedirect = $false
+  $client = [System.Net.Http.HttpClient]::new($handler)
+  $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, $url)
+  $response = $null
+  try {
+      $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+      if ([int]$response.StatusCode -notin 301, 302, 303, 307, 308 -or -not $response.Headers.Location) {
+          throw "The official GitKraken endpoint returned HTTP $([int]$response.StatusCode) without a download redirect."
+      }
+      $url = [Uri]::new($request.RequestUri, $response.Headers.Location).AbsoluteUri
+  }
+  finally {
+      if ($response) { $response.Dispose() }
+      $request.Dispose()
+      $client.Dispose()
+      $handler.Dispose()
+  }
+
+  if ($url -notmatch '/windows/x64/(?<ver>[0-9]+(?:\.[0-9]+){2,3})/[^/]+/GitKrakenSetup\.exe$') {
+      throw "The official GitKraken download did not resolve to a versioned x64 installer: '$url'."
+  }
+  $version = $Matches['ver']
   $fileName = 'GitKrakenSetup.exe'
   $fileDetectionVersion = $version
 downloadScript: |
